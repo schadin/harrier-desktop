@@ -336,7 +336,7 @@ describe('verification setup lifecycle cleanup', () => {
       await core.auth.stop();
     }
   }, 1_000);
-  it('rejects stateful auth getters without stranding the setup slot', async () => {
+  it('rejects throwing auth getters without stranding the setup slot', async () => {
     const driver = createSyncDriver();
     const core = createMatrixJsCore(driver.client);
     try {
@@ -346,8 +346,7 @@ describe('verification setup lifecycle cleanup', () => {
         type: 'm.login.password',
         get password() {
           reads += 1;
-          if (reads > 1) throw new Error('stateful auth getter');
-          return PASSWORD;
+          throw new Error('throwing auth getter');
         },
       };
 
@@ -357,12 +356,120 @@ describe('verification setup lifecycle cleanup', () => {
         ok: false,
         error: { code: 'invalid-request', retryable: false },
       });
+      expect(reads).toBe(1);
       expect(driver.uiaRequestCount).toBe(1);
       expectNotFound(await core.crypto.submitSetupAuth(operation.id, {}));
       expect(unwrap(await core.crypto.setupVerification({ mode: 'enable' }))).toMatchObject({
         phase: 'complete',
       });
     } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('snapshots stateful auth once and redacts the value actually submitted', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const crypto = driver.client.getCrypto();
+    if (!crypto) throw new Error('Expected fake crypto');
+    const originalBootstrap = crypto.bootstrapCrossSigning.bind(crypto);
+    const snapshotValue = 'snapshot-password-secret';
+    const capturedValue = 'captured-password-secret';
+    const submittedValue = 'submitted-password-secret';
+    const submittedValues: unknown[] = [];
+    let reads = 0;
+    crypto.bootstrapCrossSigning = async (options) => {
+      const makeRequest = async (auth: AuthDict | null): Promise<void> => {
+        if (auth === null) {
+          throw new MatrixError({ flows: [{ stages: ['m.login.password'] }], completed: [] }, 401);
+        }
+        const submitted = (auth as { password?: unknown }).password;
+        submittedValues.push(submitted);
+        throw new MatrixError(
+          {
+            session: 'repeated-session',
+            error: `Rejected ${String(submitted)}`,
+            params: { 'm.login.password': { echo: submitted } },
+          },
+          401
+        );
+      };
+      await options.authUploadDeviceSigningKeys?.(makeRequest);
+    };
+    const auth = {
+      type: 'm.login.password',
+      get password() {
+        const value = [snapshotValue, capturedValue, submittedValue][reads];
+        reads += 1;
+        return value;
+      },
+    };
+    try {
+      const operation = unwrap(await core.crypto.setupVerification({ mode: 'enable' }));
+      if (operation.phase !== 'uia') throw new Error('Expected UIA');
+
+      const repeated = unwrap(await core.crypto.submitSetupAuth(operation.id, auth));
+
+      expect(reads).toBe(1);
+      expect(submittedValues).toEqual([snapshotValue]);
+      expect(repeated).toMatchObject({
+        id: operation.id,
+        phase: 'uia',
+        challenge: {
+          session: 'repeated-session',
+          error: 'Rejected [REDACTED]',
+          params: { 'm.login.password': { echo: '[REDACTED]' } },
+        },
+      });
+      [snapshotValue, capturedValue, submittedValue].forEach((secret) => {
+        expect(JSON.stringify(repeated)).not.toContain(secret);
+      });
+      crypto.bootstrapCrossSigning = originalBootstrap;
+      expect((await core.crypto.cancelSetup(operation.id)).ok).toBe(true);
+      expect(unwrap(await core.crypto.setupVerification({ mode: 'enable' }))).toMatchObject({
+        phase: 'complete',
+      });
+    } finally {
+      crypto.bootstrapCrossSigning = originalBootstrap;
+      await core.auth.stop();
+    }
+  });
+
+  it('allows undefined object session properties and keeps repeated UIA active', async () => {
+    const driver = createSyncDriver();
+    const clearSpy = vi.spyOn(driver.secretStorageKeys, 'clear');
+    const core = createMatrixJsCore(driver.client);
+    const noSessionChallenge: UIAChallengeView = {
+      flows: [{ stages: ['m.login.password'] }],
+      completed: [],
+    };
+    const auth = {
+      type: 'm.login.password',
+      identifier: { type: 'm.id.user', user: '@tester:example.org' },
+      password: PASSWORD,
+      session: undefined,
+    };
+    try {
+      driver.queueUIAChallenges([noSessionChallenge, noSessionChallenge]);
+      const operation = unwrap(await core.crypto.setupVerification({ mode: 'enable' }));
+      if (operation.phase !== 'uia') throw new Error('Expected UIA');
+
+      const repeated = unwrap(await core.crypto.submitSetupAuth(operation.id, auth));
+
+      expect(repeated).toMatchObject({ id: operation.id, phase: 'uia' });
+      expect(driver.uiaRequests[1].auth).toStrictEqual(auth);
+      expect(unwrap(await core.crypto.submitSetupAuth(operation.id, auth))).toMatchObject({
+        id: operation.id,
+        phase: 'complete',
+      });
+      const start = driver.operationLog.indexOf('crypto.createRecoveryKey');
+      const log = driver.operationLog.slice(start);
+      expect(log.filter((entry) => entry === 'crypto.createRecoveryKey')).toHaveLength(1);
+      expect(log.filter((entry) => entry === 'crypto.bootstrapSecretStorage')).toHaveLength(1);
+      expect(log.filter((entry) => entry === 'crypto.bootstrapCrossSigning')).toHaveLength(1);
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clearSpy.mockRestore();
       await core.auth.stop();
     }
   });

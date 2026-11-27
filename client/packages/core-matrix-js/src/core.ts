@@ -1351,17 +1351,101 @@ const secretStringsToRedact = (inputs: readonly unknown[]): string[] => {
   return [...secrets].sort((left, right) => right.length - left.length);
 };
 
+const deepFreeze = (value: unknown, seen = new Set<object>()): unknown => {
+  if (typeof value !== 'object' || value === null || seen.has(value)) return value;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      value.forEach((item) => deepFreeze(item, seen));
+    } else {
+      Object.values(value).forEach((item) => deepFreeze(item, seen));
+    }
+  } catch {
+    // Best-effort freezing; validated plain data cannot contain accessors.
+  }
+  return Object.freeze(value);
+};
+
+const snapshotAuthDict = (value: unknown): UIAAuthDict | undefined => {
+  const inProgress = new Set<object>();
+  const memo = new Map<object, unknown>();
+  const snapshot = (item: unknown, arrayItem = false): unknown => {
+    if (item === undefined) return arrayItem ? UNSAFE_VIEW_DATA : undefined;
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return item;
+    if (typeof item === 'number') return Number.isFinite(item) ? item : UNSAFE_VIEW_DATA;
+    if (typeof item !== 'object') return UNSAFE_VIEW_DATA;
+    if (inProgress.has(item)) return UNSAFE_VIEW_DATA;
+    const cached = memo.get(item);
+    if (cached !== undefined) return cached;
+    if (Array.isArray(item)) {
+      inProgress.add(item);
+      try {
+        const { length } = item;
+        const result: unknown[] = [];
+        for (let index = 0; index < length; index += 1) {
+          const plain = snapshot(item[index], true);
+          if (plain === UNSAFE_VIEW_DATA) return UNSAFE_VIEW_DATA;
+          result.push(plain);
+        }
+        memo.set(item, result);
+        return result;
+      } catch {
+        return UNSAFE_VIEW_DATA;
+      } finally {
+        inProgress.delete(item);
+      }
+    }
+    if (!isPlainObject(item)) return UNSAFE_VIEW_DATA;
+    inProgress.add(item);
+    try {
+      const entries = Object.entries(item);
+      const result: Record<string, unknown> = {};
+      let unsafe = false;
+      entries.forEach(([key, entry]) => {
+        if (unsafe) return;
+        const plain = snapshot(entry);
+        if (plain === UNSAFE_VIEW_DATA) {
+          unsafe = true;
+          return;
+        }
+        Object.defineProperty(result, key, {
+          value: plain,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      });
+      if (unsafe) return UNSAFE_VIEW_DATA;
+      memo.set(item, result);
+      return result;
+    } catch {
+      return UNSAFE_VIEW_DATA;
+    } finally {
+      inProgress.delete(item);
+    }
+  };
+  try {
+    if (!isPlainObject(value)) return undefined;
+    const snapshotValue = snapshot(value);
+    if (snapshotValue === UNSAFE_VIEW_DATA) return undefined;
+    return deepFreeze(snapshotValue) as UIAAuthDict;
+  } catch {
+    return undefined;
+  }
+};
+
 const isJsonAuthDict = (value: unknown): value is UIAAuthDict => {
-  const seen = new WeakSet<object>();
-  const visit = (item: unknown): boolean => {
+  const seen = new Set<object>();
+  const visit = (item: unknown, arrayItem = false): boolean => {
+    if (item === undefined) return !arrayItem;
     if (item === null || typeof item === 'string' || typeof item === 'boolean') return true;
     if (typeof item === 'number') return Number.isFinite(item);
     if (typeof item !== 'object' || item === null || seen.has(item)) return false;
     seen.add(item);
     try {
-      if (Array.isArray(item)) return item.every(visit);
+      if (Array.isArray(item)) return item.every((entry) => visit(entry, true));
       if (!isPlainObject(item)) return false;
-      return Object.values(item).every(visit);
+      return Object.entries(item).every(([, entry]) => visit(entry));
     } catch {
       return false;
     } finally {
@@ -2999,8 +3083,11 @@ export function createMatrixJsCore(
     if (operation.phase !== 'uia' || !makeRequest || operation.pendingSubmit) {
       return Promise.resolve(setupConflict());
     }
-    const authSecrets = isJsonAuthDict(auth) ? authSecretInputs(auth) : undefined;
-    if (!authSecrets) {
+    const snapshottedAuth = snapshotAuthDict(auth);
+    const authSnapshot =
+      snapshottedAuth && isJsonAuthDict(snapshottedAuth) ? snapshottedAuth : undefined;
+    const authSecrets = authSnapshot ? authSecretInputs(authSnapshot) : undefined;
+    if (!authSnapshot || !authSecrets) {
       const error = new CoreError(
         'invalid-request',
         'Invalid verification authentication data',
@@ -3014,7 +3101,7 @@ export function createMatrixJsCore(
     const secrets = [...operation.secretInputs, ...authSecrets];
     const submit = async () => {
       try {
-        await makeRequest(auth as AuthDict);
+        await makeRequest(authSnapshot as AuthDict);
         if (!isCurrentSetup(operation)) return;
         operation.callback.resolve();
         await operation.completion.promise;
