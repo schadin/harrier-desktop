@@ -19,6 +19,8 @@ import type {
   DeviceTrust,
   DeviceView,
   VerificationRequestView,
+  VerificationSetupOperationView,
+  UIAAuthDict,
   BackupStatusView,
   BackupProgressView,
   CallView,
@@ -352,10 +354,23 @@ export type CallsModule = {
   leave(roomId: RoomId): Promise<CoreResult<void>>;
 };
 
+export type VerificationSetupInput = {
+  readonly mode: 'enable' | 'reset';
+  readonly passphrase?: string;
+};
+
 export type CryptoModule = {
   readonly devices: SnapshotStore<readonly DeviceView[] | null>;
   readonly verification: VerificationModule;
   readonly backup: BackupModule;
+  setupVerification(
+    input: VerificationSetupInput
+  ): Promise<CoreResult<VerificationSetupOperationView>>;
+  submitSetupAuth(
+    operationId: string,
+    auth: UIAAuthDict
+  ): Promise<CoreResult<VerificationSetupOperationView>>;
+  cancelSetup(operationId: string): Promise<CoreResult<void>>;
   exportRoomKeys(): Promise<CoreResult<string>>;
   importRoomKeys(keysJson: string): Promise<CoreResult<void>>;
   refreshDevices(): Promise<CoreResult<void>>;

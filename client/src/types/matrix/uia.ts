@@ -1,24 +1,6 @@
-export type UIAFlow = {
-  stages: string[];
-};
+import type { UIAChallengeView, UIAFlowView, UIAAuthDict } from '@harrier/core';
 
-export type UIAParams = Record<string, Record<string, unknown>>;
-
-export type AuthData = {
-  session?: string;
-  completed?: string[];
-  flows?: UIAFlow[];
-  params?: UIAParams;
-  errcode?: string;
-  error?: string;
-};
-
-export type AuthDict = {
-  type?: string;
-  session?: string;
-  [key: string]: unknown;
-};
-
-export type UIAuthCallback<T> = (
-  makeRequest: (authData: AuthDict | null) => Promise<T>
-) => Promise<T>;
+export type UIAFlow = UIAFlowView;
+export type AuthData = UIAChallengeView;
+export type AuthDict = UIAAuthDict;
+export type UIAParams = Readonly<Record<string, Readonly<Record<string, unknown>>>>;

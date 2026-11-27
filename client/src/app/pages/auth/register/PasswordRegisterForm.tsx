@@ -64,7 +64,7 @@ type FormData = {
   clientSecret: string;
 };
 
-const pickStages = (uiaFlows: UIAFlow[], formData: FormData): string[] => {
+const pickStages = (uiaFlows: readonly UIAFlow[], formData: FormData): string[] => {
   const pickedStages: string[] = [];
   if (formData.token) pickedStages.push('m.login.registration_token');
   if (formData.email) pickedStages.push('m.login.email.identity');
@@ -167,7 +167,7 @@ function RegisterUIAFlow({
 
 type PasswordRegisterFormProps = {
   authData: AuthData;
-  uiaFlows: UIAFlow[];
+  uiaFlows: readonly UIAFlow[];
   defaultUsername?: string;
   defaultEmail?: string;
   defaultRegisterToken?: string;

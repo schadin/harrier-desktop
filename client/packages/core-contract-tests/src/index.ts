@@ -8,6 +8,7 @@ export * from './cases/send';
 export * from './cases/receipts-typing';
 export * from './cases/upload';
 export * from './cases/crypto';
+export * from './cases/verificationSetup';
 export * from './cases/verification';
 export * from './cases/backup';
 export * from './cases/media';

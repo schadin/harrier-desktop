@@ -46,6 +46,11 @@ import {
   type UserProfileView,
   type VerificationPhaseView,
   type VerificationRequestView,
+  type VerificationSetupInput,
+  type VerificationSetupOperationView,
+  type UIAChallengeView,
+  type UIAFlowView,
+  type UIAAuthDict,
   type BackupProgressView,
   type BackupStatusView,
   type CapabilitiesView,
@@ -99,9 +104,11 @@ import {
   deriveRecoveryKeyFromPassphrase,
   type ShowSasCallbacks,
   type CryptoApi,
+  type GeneratedSecretStorageKey,
   type VerificationRequest,
   type Verifier,
 } from 'matrix-js-sdk/lib/crypto-api';
+import type { AuthDict } from 'matrix-js-sdk/lib/interactive-auth';
 import { VerificationMethod } from 'matrix-js-sdk/lib/types';
 import {
   MatrixRTCSessionEvent,
@@ -111,7 +118,6 @@ import { decryptAttachment } from 'browser-encrypt-attachment';
 import { registerMatrixClient } from './legacy';
 import { normalizeMatrixError } from './error';
 import {
-  associateMatrixJsCoreSecretStorage,
   resolveMatrixJsSecretStorage,
   revokeMatrixJsSecretStorageCallbacks,
   type SecretStorageKeyStore,
@@ -1058,23 +1064,226 @@ export type MatrixJsCoreOptions = {
   readonly secretStorageKeys?: SecretStorageKeyStore;
 };
 
+type Deferred<T> = {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (error: unknown) => void;
+  settled: boolean;
+};
+
+type SetupOperation = {
+  readonly id: string;
+  phase: 'preparing' | 'uia' | 'submitting' | 'finishing';
+  cancelled: boolean;
+  callbackAttached: boolean;
+  challenge?: UIAChallengeView;
+  makeRequest?: (auth: AuthDict | null) => Promise<void>;
+  callback: Deferred<void>;
+  completion: Deferred<CoreResult<VerificationSetupOperationView>>;
+  initial: Deferred<CoreResult<VerificationSetupOperationView>>;
+  pendingSubmit?: Deferred<CoreResult<VerificationSetupOperationView>>;
+  recoveryKeyData?: GeneratedSecretStorageKey;
+  secretInputs: unknown[];
+};
+
+const createDeferred = <T>(): Deferred<T> => {
+  let resolvePromise: (value: T) => void = () => undefined;
+  let rejectPromise: (error: unknown) => void = () => undefined;
+  const promise = new Promise<T>((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+  });
+  const deferred: Deferred<T> = {
+    promise,
+    settled: false,
+    resolve(value) {
+      if (deferred.settled) return;
+      deferred.settled = true;
+      resolvePromise(value);
+    },
+    reject(error) {
+      if (deferred.settled) return;
+      deferred.settled = true;
+      rejectPromise(error);
+    },
+  };
+  return deferred;
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+const UNSAFE_VIEW_DATA = Symbol('unsafe-view-data');
+
+const toPlainViewData = (value: unknown, seen = new WeakSet<object>(), strict = false): unknown => {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) return value;
+    return strict ? UNSAFE_VIEW_DATA : undefined;
+  }
+  if (typeof value !== 'object' || value === null || seen.has(value)) {
+    return strict ? UNSAFE_VIEW_DATA : undefined;
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      let unsafe = false;
+      const plain = value.map((item) => {
+        const itemValue = toPlainViewData(item, seen, strict);
+        if (itemValue === UNSAFE_VIEW_DATA) {
+          unsafe = true;
+          return null;
+        }
+        return itemValue ?? null;
+      });
+      return unsafe ? UNSAFE_VIEW_DATA : plain;
+    }
+    if (!isPlainObject(value)) return strict ? UNSAFE_VIEW_DATA : undefined;
+    const result: Record<string, unknown> = {};
+    let unsafe = false;
+    Object.entries(value).forEach(([key, item]) => {
+      const plain = toPlainViewData(item, seen, strict);
+      if (plain === UNSAFE_VIEW_DATA || (plain === undefined && strict)) {
+        unsafe = true;
+        return;
+      }
+      if (plain === undefined) return;
+      Object.defineProperty(result, key, {
+        value: plain,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    });
+    return unsafe ? UNSAFE_VIEW_DATA : result;
+  } finally {
+    seen.delete(value);
+  }
+};
+
+const toPlainErrorData = (value: unknown): unknown => {
+  try {
+    const plain = toPlainViewData(value, new WeakSet<object>(), true);
+    return plain === UNSAFE_VIEW_DATA ? undefined : plain;
+  } catch {
+    return undefined;
+  }
+};
+
+const toUIAChallengeView = (data: unknown): UIAChallengeView | undefined => {
+  if (!isPlainObject(data)) return undefined;
+  const completed = Array.isArray(data.completed)
+    ? data.completed.filter((stage): stage is string => typeof stage === 'string')
+    : undefined;
+  const flows: UIAFlowView[] | undefined = Array.isArray(data.flows)
+    ? data.flows.flatMap((flow) => {
+        if (!isPlainObject(flow) || !Array.isArray(flow.stages)) return [];
+        const stages = flow.stages.filter((stage): stage is string => typeof stage === 'string');
+        return [{ stages }];
+      })
+    : undefined;
+  let params: UIAChallengeView['params'];
+  if (isPlainObject(data.params)) {
+    const plainParams: Record<string, Readonly<Record<string, unknown>>> = {};
+    Object.entries(data.params).forEach(([stage, value]) => {
+      const plain = toPlainViewData(value);
+      if (!isPlainObject(plain)) return;
+      Object.defineProperty(plainParams, stage, {
+        value: plain,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    });
+    params = plainParams;
+  }
+  return {
+    ...(typeof data.session === 'string' ? { session: data.session } : {}),
+    ...(completed !== undefined ? { completed } : {}),
+    ...(flows !== undefined ? { flows } : {}),
+    ...(params !== undefined ? { params } : {}),
+    ...(typeof data.errcode === 'string' ? { errcode: data.errcode } : {}),
+    ...(typeof data.error === 'string' ? { error: data.error } : {}),
+  };
+};
+
+const uiaChallengeOf = (error: unknown): UIAChallengeView | undefined => {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const record = error as Record<string, unknown>;
+  const httpStatus = record.httpStatus ?? record.status;
+  if (httpStatus !== 401) return undefined;
+  return toUIAChallengeView(record.data);
+};
+
 const redactSecretText = (value: string, secrets: readonly string[]): string =>
   secrets
     .filter((secret) => secret.length > 0)
     .reduce((redacted, secret) => redacted.split(secret).join('[REDACTED]'), value);
 
-const redactSecretData = (value: unknown, secrets: readonly string[]): unknown => {
+const redactSecretData = (
+  value: unknown,
+  secrets: readonly string[],
+  binarySecrets: readonly Uint8Array[] = []
+): unknown => {
   if (typeof value === 'string') return redactSecretText(value, secrets);
-  if (Array.isArray(value)) return value.map((item) => redactSecretData(item, secrets));
+  if (Array.isArray(value)) {
+    if (
+      binarySecrets.some(
+        (secret) =>
+          secret.length === value.length && secret.every((byte, index) => byte === value[index])
+      )
+    ) {
+      return '[REDACTED]';
+    }
+    return value.map((item) => redactSecretData(item, secrets, binarySecrets));
+  }
   if (typeof value !== 'object' || value === null) return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, redactSecretData(item, secrets)])
+    Object.entries(value).map(([key, item]) => [
+      key,
+      redactSecretData(item, secrets, binarySecrets),
+    ])
   );
 };
 
-const secretStringsToRedact = (inputs: readonly string[]): string[] => {
+const secretByteArraysToRedact = (inputs: readonly unknown[]): Uint8Array[] => {
+  const secrets: Uint8Array[] = [];
+  const collect = (value: unknown) => {
+    if (value instanceof Uint8Array) {
+      secrets.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach(collect);
+      return;
+    }
+    if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect);
+  };
+  inputs.forEach(collect);
+  return secrets;
+};
+
+const secretStringsToRedact = (inputs: readonly unknown[]): string[] => {
   const secrets = new Set<string>();
   const collect = (value: unknown) => {
+    if (value instanceof Uint8Array) {
+      let binary = '';
+      for (let index = 0; index < value.length; index += 1) {
+        binary += String.fromCharCode(value[index] ?? 0);
+      }
+      if (binary.length > 0) secrets.add(binary);
+      try {
+        const encoded = btoa(binary);
+        if (encoded.length > 0) secrets.add(encoded);
+      } catch {
+        // Exact binary text redaction still applies when base64 is unavailable.
+      }
+      return;
+    }
     if (typeof value === 'string') {
       if (value.length > 0) {
         secrets.add(value);
@@ -1095,12 +1304,13 @@ const secretStringsToRedact = (inputs: readonly string[]): string[] => {
     if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect);
   };
   inputs.forEach(collect);
-  return [...secrets];
+  return [...secrets].sort((left, right) => right.length - left.length);
 };
 
-const normalizeSecretError = (error: unknown, secrets: readonly string[]): CoreError => {
+const normalizeSecretError = (error: unknown, secrets: readonly unknown[]): CoreError => {
   const normalized = normalizeMatrixError(error);
   const presentSecrets = secretStringsToRedact(secrets);
+  const binarySecrets = secretByteArraysToRedact(secrets);
   if (presentSecrets.length === 0) return normalized;
   return new CoreError(
     normalized.code,
@@ -1108,9 +1318,23 @@ const normalizeSecretError = (error: unknown, secrets: readonly string[]): CoreE
     normalized.retryable,
     normalized.httpStatus,
     normalized.errcode,
-    redactSecretData(normalized.data, presentSecrets),
+    redactSecretData(normalized.data, presentSecrets, binarySecrets),
     normalized.retryAfterMs
   );
+};
+
+const normalizeSetupError = (error: unknown, secrets: readonly unknown[]): CoreError => {
+  const normalized = normalizeMatrixError(error);
+  const safeError = new CoreError(
+    normalized.code,
+    normalized.message,
+    normalized.retryable,
+    normalized.httpStatus,
+    normalized.errcode,
+    toPlainErrorData(normalized.data),
+    normalized.retryAfterMs
+  );
+  return normalizeSecretError(safeError, secrets);
 };
 
 const normalizeRoomKeyExportError = (error: unknown): CoreError => {
@@ -2362,6 +2586,19 @@ export function createMatrixJsCore(
     });
   };
 
+  const resetBackupKey = async (): Promise<CoreResult<void>> => {
+    const found = requireCrypto();
+    if (!found.ok) return found;
+    backupRefreshGeneration += 1;
+    try {
+      await found.value.resetKeyBackup();
+      backupTrust = undefined;
+      return { ok: true, value: undefined };
+    } catch (error) {
+      return { ok: false, error: normalizeMatrixError(error) };
+    }
+  };
+
   const refreshBackupStatus = async (): Promise<CoreResult<void>> => {
     const crypto = client.getCrypto();
     if (!crypto) return { ok: true, value: undefined };
@@ -2420,6 +2657,240 @@ export function createMatrixJsCore(
     backupKeyCachedListeners.forEach((listener) => listener());
   });
   refreshBackupStatus().catch(() => undefined);
+
+  const setupOperations = new Map<string, SetupOperation>();
+  let setupCounter = 0;
+
+  const setupNotFound = (): CoreResult<never> => ({
+    ok: false,
+    error: new CoreError('not-found', 'Unknown verification setup operation', false),
+  });
+  const setupConflict = (): CoreResult<never> => ({
+    ok: false,
+    error: new CoreError('conflict', 'A verification setup operation is already active', false),
+  });
+  const setupCancelled = (): CoreError =>
+    new CoreError('cancelled', 'Verification setup cancelled', false);
+  const isCurrentSetup = (operation: SetupOperation) =>
+    !operation.cancelled && setupOperations.get(operation.id) === operation;
+
+  const wipeSetupOperation = (operation: SetupOperation) => {
+    Object.assign(operation, {
+      challenge: undefined,
+      makeRequest: undefined,
+      recoveryKeyData: undefined,
+      secretInputs: [],
+    });
+  };
+
+  const settleSetupOperation = (
+    operation: SetupOperation,
+    result: CoreResult<VerificationSetupOperationView>,
+    rejectCallback = false
+  ) => {
+    if (!isCurrentSetup(operation)) return;
+    setupOperations.delete(operation.id);
+    wipeSetupOperation(operation);
+    operation.completion.resolve(result);
+    if (!operation.initial.settled) operation.initial.resolve(result);
+    if (operation.pendingSubmit) {
+      const pending = operation.pendingSubmit;
+      Object.assign(operation, { pendingSubmit: undefined });
+      pending.resolve(result);
+    }
+    if (rejectCallback && operation.callbackAttached && !result.ok) {
+      operation.callback.reject(result.error);
+    }
+  };
+
+  const failSetupOperation = (operation: SetupOperation, error: unknown) => {
+    const normalized = normalizeSetupError(error, operation.secretInputs);
+    settleSetupOperation(operation, { ok: false, error: normalized }, true);
+  };
+
+  const cancelActiveSetup = (operationId?: string) => {
+    const operation = operationId
+      ? setupOperations.get(operationId)
+      : setupOperations.values().next().value;
+    if (!operation) return;
+    Object.assign(operation, { cancelled: true });
+    setupOperations.delete(operation.id);
+    wipeSetupOperation(operation);
+    const error = setupCancelled();
+    const result: CoreResult<VerificationSetupOperationView> = { ok: false, error };
+    operation.completion.resolve(result);
+    if (!operation.initial.settled) operation.initial.resolve(result);
+    if (operation.pendingSubmit) {
+      const pending = operation.pendingSubmit;
+      Object.assign(operation, { pendingSubmit: undefined });
+      pending.resolve(result);
+    }
+    if (operation.callbackAttached) operation.callback.reject(error);
+  };
+
+  const runSetupOperation = async (
+    operation: SetupOperation,
+    crypto: CryptoApi,
+    passphrase?: string
+  ): Promise<void> => {
+    try {
+      const recoveryKeyData = await crypto.createRecoveryKeyFromPassphrase(passphrase);
+      if (!isCurrentSetup(operation)) return;
+      Object.assign(operation, {
+        recoveryKeyData,
+        secretInputs: [passphrase ?? '', recoveryKeyData],
+      });
+      if (
+        typeof recoveryKeyData.encodedPrivateKey !== 'string' ||
+        recoveryKeyData.encodedPrivateKey.length === 0
+      ) {
+        throw new CoreError('unknown', 'Unable to create recovery key', false);
+      }
+
+      resetSecretStorageLifecycle();
+      await secretStorageKeys.clear();
+      if (!isCurrentSetup(operation)) return;
+      await crypto.bootstrapSecretStorage({
+        createSecretStorageKey: async () => {
+          if (!isCurrentSetup(operation)) throw setupCancelled();
+          return recoveryKeyData;
+        },
+        setupNewSecretStorage: true,
+      });
+      if (!isCurrentSetup(operation)) return;
+      await crypto.bootstrapCrossSigning({
+        setupNewCrossSigning: true,
+        authUploadDeviceSigningKeys: (makeRequest) => {
+          if (!isCurrentSetup(operation)) return Promise.reject(setupCancelled());
+          Object.assign(operation, { callbackAttached: true, makeRequest });
+          makeRequest(null)
+            .then(() => {
+              if (!isCurrentSetup(operation)) return;
+              operation.callback.resolve();
+            })
+            .catch((error: unknown) => {
+              if (!isCurrentSetup(operation)) return;
+              const challenge = uiaChallengeOf(error);
+              if (challenge) {
+                Object.assign(operation, { phase: 'uia', challenge });
+                operation.initial.resolve({
+                  ok: true,
+                  value: { id: operation.id, phase: 'uia', challenge },
+                });
+                return;
+              }
+              const normalized = normalizeSetupError(error, operation.secretInputs);
+              operation.callback.reject(normalized);
+              settleSetupOperation(operation, { ok: false, error: normalized }, true);
+            });
+          return operation.callback.promise;
+        },
+      });
+      if (!isCurrentSetup(operation)) return;
+
+      Object.assign(operation, { phase: 'finishing' });
+      const reset = await resetBackupKey();
+      if (!isCurrentSetup(operation)) return;
+      if (!reset.ok) {
+        failSetupOperation(operation, reset.error);
+        return;
+      }
+      const devices = await refreshDevices();
+      if (!isCurrentSetup(operation)) return;
+      if (!devices.ok) {
+        failSetupOperation(operation, devices.error);
+        return;
+      }
+      const status = await refreshBackupStatus();
+      if (!isCurrentSetup(operation)) return;
+      if (!status.ok) {
+        failSetupOperation(operation, status.error);
+        return;
+      }
+      const recoveryKey = operation.recoveryKeyData?.encodedPrivateKey;
+      if (typeof recoveryKey !== 'string' || recoveryKey.length === 0) {
+        failSetupOperation(
+          operation,
+          new CoreError('unknown', 'Unable to create recovery key', false)
+        );
+        return;
+      }
+      settleSetupOperation(operation, {
+        ok: true,
+        value: { id: operation.id, phase: 'complete', recoveryKey },
+      });
+    } catch (error) {
+      if (isCurrentSetup(operation)) failSetupOperation(operation, error);
+    }
+  };
+
+  const setupVerification = async (
+    input: VerificationSetupInput
+  ): Promise<CoreResult<VerificationSetupOperationView>> => {
+    const found = requireCrypto();
+    if (!found.ok) return found;
+    if (setupOperations.size > 0) return setupConflict();
+    setupCounter += 1;
+    const operation: SetupOperation = {
+      id: `setup-${setupCounter}`,
+      phase: 'preparing',
+      cancelled: false,
+      callbackAttached: false,
+      callback: createDeferred<void>(),
+      completion: createDeferred<CoreResult<VerificationSetupOperationView>>(),
+      initial: createDeferred<CoreResult<VerificationSetupOperationView>>(),
+      secretInputs: [input.passphrase ?? ''],
+    };
+    setupOperations.set(operation.id, operation);
+    runSetupOperation(operation, found.value, input.passphrase).catch(() => undefined);
+    return operation.initial.promise;
+  };
+
+  const submitSetupAuth = (
+    operationId: string,
+    auth: UIAAuthDict
+  ): Promise<CoreResult<VerificationSetupOperationView>> => {
+    const operation = setupOperations.get(operationId);
+    if (!operation) return Promise.resolve(setupNotFound());
+    const { makeRequest } = operation;
+    if (operation.phase !== 'uia' || !makeRequest || operation.pendingSubmit) {
+      return Promise.resolve(setupConflict());
+    }
+    const pending = createDeferred<CoreResult<VerificationSetupOperationView>>();
+    Object.assign(operation, { pendingSubmit: pending, phase: 'submitting' });
+    const secrets = [...operation.secretInputs, auth];
+    const submit = async () => {
+      try {
+        await makeRequest(auth as AuthDict);
+        if (!isCurrentSetup(operation)) return;
+        operation.callback.resolve();
+        await operation.completion.promise;
+      } catch (error) {
+        if (!isCurrentSetup(operation)) return;
+        const challenge = uiaChallengeOf(error);
+        if (challenge) {
+          Object.assign(operation, {
+            phase: 'uia',
+            challenge,
+            pendingSubmit: undefined,
+          });
+          pending.resolve({ ok: true, value: { id: operation.id, phase: 'uia', challenge } });
+          return;
+        }
+        const normalized = normalizeSetupError(error, secrets);
+        operation.callback.reject(normalized);
+        settleSetupOperation(operation, { ok: false, error: normalized }, true);
+      }
+    };
+    submit().catch(() => undefined);
+    return pending.promise;
+  };
+
+  const cancelSetup = async (operationId: string): Promise<CoreResult<void>> => {
+    if (!setupOperations.has(operationId)) return setupNotFound();
+    cancelActiveSetup(operationId);
+    return { ok: true, value: undefined };
+  };
 
   const typingStores = new Map<string, WritableSnapshotStore<readonly string[]>>();
   const buildTyping = (roomId: string): readonly string[] =>
@@ -2482,6 +2953,7 @@ export function createMatrixJsCore(
   const syncStore = createSnapshotStore<SyncView>({ phase: 'idle' });
   const loggedOutListeners = new Set<() => void>();
   client.on(HttpApiEvent.SessionLoggedOut, () => {
+    cancelActiveSetup();
     deactivatePendingState();
     clearKnownUsers();
     invalidateSecretStorage();
@@ -2590,12 +3062,14 @@ export function createMatrixJsCore(
         return () => loggedOutListeners.delete(listener);
       },
       async stop() {
+        cancelActiveSetup();
         deactivatePendingState();
         clearKnownUsers();
         client.stopClient();
         syncStore.publish({ phase: 'stopped' });
       },
       async logout(): Promise<CoreResult<void>> {
+        cancelActiveSetup();
         deactivatePendingState();
         clearKnownUsers();
         invalidateSecretStorage();
@@ -2616,6 +3090,7 @@ export function createMatrixJsCore(
         return { ok: true, value: undefined };
       },
       async clearCache() {
+        cancelActiveSetup();
         deactivatePendingState();
         clearKnownUsers();
         client.stopClient();
@@ -3797,6 +4272,9 @@ export function createMatrixJsCore(
     crypto: {
       devices: devicesStore,
       refreshDevices,
+      setupVerification,
+      submitSetupAuth,
+      cancelSetup,
       async exportRoomKeys() {
         const found = requireCrypto();
         if (!found.ok) return found;
@@ -3821,16 +4299,9 @@ export function createMatrixJsCore(
         progress: backupProgressStore,
         refreshStatus: refreshBackupStatus,
         async reset() {
-          const found = requireCrypto();
-          if (!found.ok) return found;
-          backupRefreshGeneration += 1;
-          try {
-            await found.value.resetKeyBackup();
-            backupTrust = undefined;
-            return await refreshBackupStatus();
-          } catch (error) {
-            return { ok: false, error: normalizeMatrixError(error) };
-          }
+          const reset = await resetBackupKey();
+          if (!reset.ok) return reset;
+          return refreshBackupStatus();
         },
         async restore() {
           const crypto = client.getCrypto();
@@ -4297,6 +4768,5 @@ export function createMatrixJsCore(
     },
   };
   registerMatrixClient(core, client);
-  associateMatrixJsCoreSecretStorage(core, secretStorageKeys, resetSecretStorageLifecycle);
   return core;
 }

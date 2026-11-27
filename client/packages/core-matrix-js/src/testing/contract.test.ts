@@ -17,9 +17,14 @@ import {
   runCoreContractSuite,
   timelineCases,
   timelineObservabilityCases,
+  verificationSetupCases,
   type CoreContractHarness,
 } from '@harrier/core-contract-tests';
 import { createMatrixJsCore } from '../core';
+import {
+  associateMatrixJsClientSecretStorage,
+  createMemorySecretStorageKeyStore,
+} from '../secretStorageKeys';
 import { createSyncDriver, type SyncDriver } from './driver';
 
 let driver: SyncDriver | undefined;
@@ -28,6 +33,13 @@ const matrixJsHarness: CoreContractHarness = {
   name: 'matrix-js',
   async create(options) {
     driver = createSyncDriver(options);
+    const store = createMemorySecretStorageKeyStore();
+    const clear = store.clear.bind(store);
+    store.clear = async () => {
+      driver?.recordOperation('secretStorage.clear');
+      await clear();
+    };
+    associateMatrixJsClientSecretStorage(driver.client, store, () => undefined);
     return createMatrixJsCore(driver.client);
   },
   async applySyncFixture(fixture) {
@@ -37,6 +49,18 @@ const matrixJsHarness: CoreContractHarness = {
   failNextOperation(operation, failure) {
     if (!driver) throw new Error('create() must run before failNextOperation()');
     driver.failNextOperation(operation, failure);
+  },
+  queueUIAChallenges(challenges) {
+    if (!driver) throw new Error('create() must run before queueUIAChallenges()');
+    driver.queueUIAChallenges(challenges);
+  },
+  omitNextRecoveryKeyEncoding() {
+    if (!driver) throw new Error('create() must run before omitNextRecoveryKeyEncoding()');
+    driver.omitNextRecoveryKeyEncoding();
+  },
+  operationLog() {
+    if (!driver) throw new Error('create() must run before operationLog()');
+    return driver.operationLog;
   },
   setRoomSummaryResponse(roomIdOrAlias, response) {
     if (!driver) throw new Error('create() must run before setRoomSummaryResponse()');
@@ -50,8 +74,8 @@ const matrixJsHarness: CoreContractHarness = {
     if (!driver) throw new Error('create() must run before getCalls()');
     return driver.getCalls();
   },
-  async dispose() {
-    driver?.client.stopClient();
+  async dispose(core) {
+    await core.auth.stop();
     driver = undefined;
   },
 };
@@ -66,6 +90,7 @@ runCoreContractSuite(matrixJsHarness, [
   ...receiptsTypingCases,
   ...uploadCases,
   ...cryptoCases,
+  ...verificationSetupCases,
   ...verificationCases,
   ...backupCases,
   ...mediaCases,

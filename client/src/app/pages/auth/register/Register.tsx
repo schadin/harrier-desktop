@@ -56,7 +56,7 @@ export function Register() {
       {registerFlows.status === RegisterFlowStatus.FlowRequired && (
         <>
           <SupportedUIAFlowsLoader
-            flows={(registerFlows.data.flows ?? []) as unknown as UIAFlow[]}
+            flows={(registerFlows.data.flows ?? []) as unknown as readonly UIAFlow[]}
             supportedStages={SUPPORTED_REGISTER_STAGES}
           >
             {(supportedFlows) =>

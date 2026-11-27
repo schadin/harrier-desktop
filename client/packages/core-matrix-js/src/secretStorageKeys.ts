@@ -1,4 +1,3 @@
-import type { HarrierCore } from '@harrier/core';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { CryptoCallbacks } from 'matrix-js-sdk/lib/crypto-api';
 
@@ -341,13 +340,7 @@ type ClientSecretStorageAssociation = {
   readonly revokeCallbacks: () => void;
 };
 
-type CoreSecretStorageAssociation = {
-  readonly store: SecretStorageKeyStore;
-  readonly reset: () => void;
-};
-
 const clientSecretStorage = new WeakMap<MatrixClient, ClientSecretStorageAssociation>();
-const coreSecretStorage = new WeakMap<HarrierCore, CoreSecretStorageAssociation>();
 
 export function associateMatrixJsClientSecretStorage(
   client: MatrixClient,
@@ -370,19 +363,4 @@ export function resolveMatrixJsSecretStorage(
 
 export function revokeMatrixJsSecretStorageCallbacks(client: MatrixClient): void {
   clientSecretStorage.get(client)?.revokeCallbacks();
-}
-
-export function associateMatrixJsCoreSecretStorage(
-  core: HarrierCore,
-  store: SecretStorageKeyStore,
-  reset: () => void
-): void {
-  coreSecretStorage.set(core, { store, reset });
-}
-
-export function clearSecretStorageKeysForCore(core: HarrierCore): Promise<void> {
-  const association = coreSecretStorage.get(core);
-  if (!association) throw new Error('Matrix core has no adapter-owned secret storage key store.');
-  association.reset();
-  return association.store.clear();
 }

@@ -1,6 +1,9 @@
-import type { AuthData, UIAFlow } from '../../types/matrix/uia';
+import type { AuthData, UIAFlow, UIAParams } from '../../types/matrix/uia';
 
-export const getSupportedUIAFlows = (uiaFlows: UIAFlow[], supportedStages: string[]): UIAFlow[] => {
+export const getSupportedUIAFlows = (
+  uiaFlows: readonly UIAFlow[],
+  supportedStages: readonly string[]
+): UIAFlow[] => {
   const supportedUIAFlows = uiaFlows.filter((flow) =>
     flow.stages.every((stage) => supportedStages.includes(stage))
   );
@@ -8,12 +11,11 @@ export const getSupportedUIAFlows = (uiaFlows: UIAFlow[], supportedStages: strin
   return supportedUIAFlows;
 };
 
-export const getUIACompleted = (authData: AuthData): string[] => {
+export const getUIACompleted = (authData: AuthData): readonly string[] => {
   const completed = authData.completed ?? [];
   return completed;
 };
 
-export type UIAParams = Record<string, Record<string, unknown>>;
 export const getUIAParams = (authData: AuthData): UIAParams => {
   const params = authData.params ?? {};
   return params;
@@ -38,7 +40,10 @@ export const getUIAError = (authData: AuthData): string | undefined => {
   return errorCode;
 };
 
-export const getUIAFlowForStages = (uiaFlows: UIAFlow[], stages: string[]): UIAFlow | undefined => {
+export const getUIAFlowForStages = (
+  uiaFlows: readonly UIAFlow[],
+  stages: readonly string[]
+): UIAFlow | undefined => {
   const matchedFlows = uiaFlows
     .filter((flow) => {
       if (flow.stages.length < stages.length) return false;
@@ -60,10 +65,10 @@ export const getUIAFlowForStages = (uiaFlows: UIAFlow[], stages: string[]): UIAF
   return matchedFlows[0];
 };
 
-export const hasStageInFlows = (uiaFlows: UIAFlow[], stage: string) =>
+export const hasStageInFlows = (uiaFlows: readonly UIAFlow[], stage: string) =>
   uiaFlows.some((flow) => flow.stages.includes(stage));
 
-export const requiredStageInFlows = (uiaFlows: UIAFlow[], stage: string) =>
+export const requiredStageInFlows = (uiaFlows: readonly UIAFlow[], stage: string) =>
   uiaFlows.every((flow) => flow.stages.includes(stage));
 
 export const getLoginTermUrl = (params: UIAParams): string | undefined => {
@@ -72,12 +77,15 @@ export const getLoginTermUrl = (params: UIAParams): string | undefined => {
     if (terms.policies === null) return undefined;
     if ('privacy_policy' in terms.policies && typeof terms.policies.privacy_policy === 'object') {
       if (terms.policies.privacy_policy === null) return undefined;
-      const langToPolicy = terms.policies.privacy_policy as Record<string, any>;
+      const langToPolicy = terms.policies.privacy_policy as Readonly<
+        Record<string, { readonly url?: unknown }>
+      >;
       const url = langToPolicy.en?.url;
       if (typeof url === 'string') return url;
 
       const firstKey = Object.keys(langToPolicy)[0];
-      return langToPolicy[firstKey]?.url;
+      const firstUrl = firstKey === undefined ? undefined : langToPolicy[firstKey]?.url;
+      return typeof firstUrl === 'string' ? firstUrl : undefined;
     }
   }
   return undefined;

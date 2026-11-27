@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const TARGET_FILES = [
@@ -16,7 +16,6 @@ const TARGET_FILES = [
   'src/app/features/settings/devices/LocalBackup.tsx',
   'src/app/components/DeviceVerificationSetup.tsx',
   'src/client/initMatrix.ts',
-  'src/client/secretStorageKeys.js',
 ];
 
 const readTarget = (path: string): string =>
@@ -48,15 +47,21 @@ describe('core contract boundary', () => {
     expect(source).not.toContain('importRoomKeysAsJson');
   });
 
-  it('keeps the setup secret-storage shim delegated and awaited', () => {
+  it('delegates resumable verification setup to adapter-owned core commands', () => {
     const setup = readTarget('src/app/components/DeviceVerificationSetup.tsx');
     expect(setup).toContain('useCore()');
-    expect(setup).toContain('await clearSecretStorageKeys(core)');
-    const shim = readTarget('src/client/secretStorageKeys.js');
-    expect(shim).toContain('clearSecretStorageKeysForCore as clearSecretStorageKeys');
-    expect(shim).not.toMatch(
-      /new Map|indexedDB|localStorage|cryptoCallbacks|loadSecretStorageKeys/
+    expect(setup).toContain('core.crypto.setupVerification({ mode, passphrase })');
+    expect(setup).toMatch(/core\.crypto\.submitSetupAuth\([^,]+, authDict\)/);
+    expect(setup).toMatch(/core\.crypto\.cancelSetup\([^)]+\.id\)/);
+    expect(setup).toContain('VerificationSetupOperationView');
+    expect(setup).not.toMatch(
+      /getCrypto|createRecoveryKeyFromPassphrase|bootstrapSecretStorage|bootstrapCrossSigning|resetKeyBackup|clearSecretStorageKeys|makeUIAAction|isUIAError|UIAuthCallback|useMatrixClient/
     );
+    expect(
+      existsSync(
+        new URL('src/client/secretStorageKeys.js', new URL('../../../../../', import.meta.url))
+      )
+    ).toBe(false);
   });
 
   it('lets the adapter own client crypto callbacks and persisted key loading', () => {

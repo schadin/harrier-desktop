@@ -2,10 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { createMatrixJsClient, type MatrixJsSession } from './session';
 import { createMatrixJsCore } from './core';
-import {
-  clearSecretStorageKeysForCore,
-  createMemorySecretStorageKeyStore,
-} from './secretStorageKeys';
+import { createMemorySecretStorageKeyStore } from './secretStorageKeys';
 
 const sdkState = vi.hoisted(() => ({ events: [] as string[] }));
 
@@ -152,8 +149,10 @@ describe('Matrix client secret-storage association', () => {
       )
     ).toEqual(['persisted', privateKey]);
     prepareForCore(client);
+    client.logout = async () => ({});
+    client.clearStores = async () => undefined;
     const core = createMatrixJsCore(client);
-    await clearSecretStorageKeysForCore(core);
+    expect((await core.auth.logout()).ok).toBe(true);
     expect(
       await callbacks.getSecretStorageKey?.(
         { keys: { persisted: {} } as never },
@@ -173,7 +172,7 @@ describe('Matrix client secret-storage association', () => {
     await core.auth.stop();
   });
 
-  it('uses an injected memory store without opening IndexedDB', async () => {
+  it('uses an injected memory store without opening IndexedDB and allows recaching after clear', async () => {
     installIndexedDB([]);
     const store = createMemorySecretStorageKeyStore();
     const client = await createMatrixJsClient(SESSION, { secretStorageKeys: store });
@@ -185,7 +184,7 @@ describe('Matrix client secret-storage association', () => {
     expect(sdkState.events).not.toContain('idb.open');
     prepareForCore(client);
     const core = createMatrixJsCore(client);
-    await clearSecretStorageKeysForCore(core);
+    await store.clear();
     expect(store.get('generated')).toBeUndefined();
     callbacks.cacheSecretStorageKey?.('after-reset', {} as never, new Uint8Array([7]));
     expect(store.get('after-reset')).toEqual(new Uint8Array([7]));

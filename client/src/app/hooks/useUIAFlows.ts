@@ -19,10 +19,13 @@ export const SUPPORTED_FLOW_TYPES = [
   'm.login.registration_token',
 ] as const;
 
-export const useSupportedUIAFlows = (uiaFlows: UIAFlow[], supportedStages: string[]): UIAFlow[] =>
+export const useSupportedUIAFlows = (
+  uiaFlows: readonly UIAFlow[],
+  supportedStages: readonly string[]
+): readonly UIAFlow[] =>
   useMemo(() => getSupportedUIAFlows(uiaFlows, supportedStages), [uiaFlows, supportedStages]);
 
-export const useUIACompleted = (authData: AuthData): string[] =>
+export const useUIACompleted = (authData: AuthData): readonly string[] =>
   useMemo(() => getUIACompleted(authData), [authData]);
 
 export const useUIAParams = (authData: AuthData) =>

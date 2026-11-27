@@ -1,4 +1,9 @@
-import type { DecryptionFailureCode, HarrierCore, JsonObject } from '@harrier/core';
+import type {
+  DecryptionFailureCode,
+  HarrierCore,
+  JsonObject,
+  UIAChallengeView,
+} from '@harrier/core';
 
 export type SyncFixtureMessage = {
   readonly eventId: string;
@@ -163,6 +168,9 @@ export type CoreContractHarness = {
   create(options?: CoreContractHarnessOptions): Promise<HarrierCore>;
   applySyncFixture(fixture: SyncFixture): Promise<void>;
   failNextOperation(operation: string, failure: ContractOperationFailure): void;
+  queueUIAChallenges(challenges: readonly UIAChallengeView[]): void;
+  omitNextRecoveryKeyEncoding(): void;
+  operationLog(): readonly string[];
   setRoomSummaryResponse(roomIdOrAlias: string, response: unknown): void;
   setThirdPartyProtocolsResponse(response: unknown): void;
   getCalls(): readonly ContractTransportCall[];

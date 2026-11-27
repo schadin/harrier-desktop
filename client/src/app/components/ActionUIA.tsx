@@ -9,7 +9,7 @@ import { getSessionUserId, useCoreSession } from '../hooks/useCoreSession';
 
 export const SUPPORTED_IN_APP_UIA_STAGES = ['m.login.password', 'm.login.sso'];
 
-export const pickUIAFlow = (uiaFlows: UIAFlow[]): UIAFlow | undefined => {
+export const pickUIAFlow = (uiaFlows: readonly UIAFlow[]): UIAFlow | undefined => {
   const passwordFlow = getUIAFlowForStages(uiaFlows, ['m.login.password']);
   if (passwordFlow) return passwordFlow;
   return getUIAFlowForStages(uiaFlows, ['m.login.sso']);

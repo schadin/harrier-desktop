@@ -16,7 +16,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMatrixJsCore } from './core';
 import { createSyncDriver } from './testing/driver';
 import {
-  clearSecretStorageKeysForCore,
   createMemorySecretStorageKeyStore,
   createSecretStorageCryptoCallbacks,
 } from './secretStorageKeys';
@@ -1326,7 +1325,7 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
         passphrase: 'private passphrase',
       });
       await vi.waitFor(() => expect(finishCheck).toBeTypeOf('function'));
-      await clearSecretStorageKeysForCore(core);
+      expect((await core.crypto.setupVerification({ mode: 'reset' })).ok).toBe(true);
       finishCheck?.(true);
 
       const result = await decoding;

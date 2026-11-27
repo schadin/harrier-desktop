@@ -20,6 +20,11 @@ import type {
   ReactionCountView,
   NotificationView,
   DecryptionFailureCode,
+  UIAAuthDict,
+  UIAChallengeView,
+  UIAFlowView,
+  VerificationSetupInput,
+  VerificationSetupOperationView,
 } from './index';
 
 describe('public contract consumer', () => {
@@ -45,6 +50,13 @@ describe('public contract consumer', () => {
       Promise<CoreResult<void>>
     >();
     expectTypeOf<BackupModule['reset']>().returns.toEqualTypeOf<Promise<CoreResult<void>>>();
+    expectTypeOf<CryptoModule['setupVerification']>().returns.toEqualTypeOf<
+      Promise<CoreResult<VerificationSetupOperationView>>
+    >();
+    expectTypeOf<CryptoModule['submitSetupAuth']>().returns.toEqualTypeOf<
+      Promise<CoreResult<VerificationSetupOperationView>>
+    >();
+    expectTypeOf<CryptoModule['cancelSetup']>().returns.toEqualTypeOf<Promise<CoreResult<void>>>();
     expectTypeOf<keyof CryptoModule>().toEqualTypeOf<
       | 'devices'
       | 'verification'
@@ -56,6 +68,9 @@ describe('public contract consumer', () => {
       | 'unverifiedCount'
       | 'renameDevice'
       | 'deleteDevices'
+      | 'setupVerification'
+      | 'submitSetupAuth'
+      | 'cancelSetup'
     >();
   });
 
@@ -119,6 +134,25 @@ describe('public contract consumer', () => {
     expectTypeOf<
       'readBy' extends keyof Extract<TimelineItem, { kind: 'sticker' }> ? true : false
     >().toEqualTypeOf<false>();
+  });
+
+  it('exposes resumable verification setup as plain readonly views', () => {
+    expectTypeOf<VerificationSetupInput>().toEqualTypeOf<{
+      readonly mode: 'enable' | 'reset';
+      readonly passphrase?: string;
+    }>();
+    expectTypeOf<VerificationSetupOperationView['phase']>().toEqualTypeOf<'uia' | 'complete'>();
+    expectTypeOf<UIAFlowView['stages']>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<UIAChallengeView['completed']>().toEqualTypeOf<readonly string[] | undefined>();
+    expectTypeOf<UIAChallengeView['flows']>().toEqualTypeOf<readonly UIAFlowView[] | undefined>();
+    expectTypeOf<UIAChallengeView['params']>().toEqualTypeOf<
+      Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined
+    >();
+    expectTypeOf<UIAAuthDict>().toEqualTypeOf<{
+      readonly type?: string;
+      readonly session?: string;
+      readonly [key: string]: unknown;
+    }>();
   });
 
   it('exposes own profile updates and homeserver 3PID views', () => {

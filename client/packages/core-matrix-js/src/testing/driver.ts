@@ -23,7 +23,10 @@ import {
   VerificationPhase,
   VerificationRequestEvent,
   VerifierEvent,
+  type BootstrapCrossSigningOpts,
+  type CreateSecretStorageOpts,
   type CryptoApi,
+  type GeneratedSecretStorageKey,
   type VerificationRequest,
   DecryptionFailureCode,
 } from 'matrix-js-sdk/lib/crypto-api';
@@ -31,9 +34,14 @@ import {
   DecryptionError,
   type EventDecryptionResult,
 } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
-import type { DecryptionFailureCode as CoreDecryptionFailureCode } from '@harrier/core';
+import type {
+  DecryptionFailureCode as CoreDecryptionFailureCode,
+  UIAChallengeView,
+} from '@harrier/core';
 
 export const TEST_USER_ID = '@tester:example.org';
+export const TEST_RECOVERY_KEY = 'recovery-key-secret-sentinel';
+export const TEST_PRIVATE_KEY_TEXT = 'raw-private-key-secret-sentinel';
 const DIRECT_PARTNER_ID = '@alice:example.org';
 const DEFAULT_ROOM_SUMMARY_RESPONSE = {
   room_id: '!federated:remote.example',
@@ -200,9 +208,17 @@ export type SyncDriverOptions = {
 export type SyncDriver = {
   readonly client: MatrixClient;
   readonly cryptoCalls: readonly string[];
+  readonly operationLog: readonly string[];
   readonly importedKeysJson: string | undefined;
+  readonly uiaRequestCount: number;
+  readonly pendingUIARequests: number;
   applyFixture(fixture: SyncFixture): Promise<void>;
   failNextOperation(operation: string, failure: SyncOperationFailure): void;
+  recordOperation(operation: string): void;
+  queueUIAChallenges(challenges: readonly UIAChallengeView[]): void;
+  omitNextRecoveryKeyEncoding(): void;
+  deferNextUIARequest(): void;
+  releaseDeferredUIARequest(): void;
   setRoomSummaryResponse(roomIdOrAlias: string, response: unknown): void;
   setThirdPartyProtocolsResponse(response: unknown): void;
   setExportedRoomKeysJson(keysJson: string): void;
@@ -437,6 +453,12 @@ type FakeCryptoState = {
   activeSessionBackupVersion: string | undefined;
   keyBackupInfo: Record<string, unknown> | null;
   keyBackupTrust: { trusted: boolean; matchesDecryptionKey: boolean };
+  uiaChallenges: UIAChallengeView[];
+  omitRecoveryKeyEncoding: boolean;
+  uiaRequestCount: number;
+  pendingUIARequests: number;
+  deferredUIARequest: Promise<void> | undefined;
+  releaseDeferredUIARequest: (() => void) | undefined;
 };
 
 type FakeClearEvent = { readonly type: string; readonly content: Record<string, unknown> };
@@ -496,9 +518,50 @@ const createFakeCrypto = (
       });
       return { total: 1, successes: 1, failures: 0 };
     },
-    bootstrapSecretStorage: async () => undefined,
+    createRecoveryKeyFromPassphrase: async (): Promise<GeneratedSecretStorageKey> => {
+      cryptoCalls.push('crypto.createRecoveryKey');
+      failOperation('crypto.createRecoveryKey');
+      const privateKey = Uint8Array.from(
+        Array.from(TEST_PRIVATE_KEY_TEXT, (character) => character.charCodeAt(0))
+      );
+      const omitEncoding = state.omitRecoveryKeyEncoding;
+      Object.assign(state, { omitRecoveryKeyEncoding: false });
+      return {
+        privateKey,
+        ...(omitEncoding ? {} : { encodedPrivateKey: TEST_RECOVERY_KEY }),
+      };
+    },
+    bootstrapSecretStorage: async (options: CreateSecretStorageOpts) => {
+      cryptoCalls.push('crypto.bootstrapSecretStorage');
+      failOperation('crypto.bootstrapSecretStorage');
+      await options.createSecretStorageKey?.();
+    },
+    bootstrapCrossSigning: async (options: BootstrapCrossSigningOpts) => {
+      cryptoCalls.push('crypto.bootstrapCrossSigning');
+      failOperation('crypto.bootstrapCrossSigning');
+      if (!options.authUploadDeviceSigningKeys) return;
+      const makeRequest = async (): Promise<void> => {
+        Object.assign(state, {
+          uiaRequestCount: state.uiaRequestCount + 1,
+          pendingUIARequests: state.pendingUIARequests + 1,
+        });
+        cryptoCalls.push('crypto.uia.request');
+        try {
+          const deferred = state.deferredUIARequest;
+          Object.assign(state, { deferredUIARequest: undefined });
+          if (deferred) await deferred;
+          failOperation('crypto.setup.auth');
+          const challenge = state.uiaChallenges.shift();
+          if (challenge) {
+            throw new MatrixError(challenge as unknown as Record<string, unknown>, 401);
+          }
+        } finally {
+          Object.assign(state, { pendingUIARequests: state.pendingUIARequests - 1 });
+        }
+      };
+      await options.authUploadDeviceSigningKeys(makeRequest);
+    },
     loadSessionBackupPrivateKeyFromSecretStorage: async () => undefined,
-    bootstrapCrossSigning: async () => undefined,
     decryptEvent: async (event: MatrixEvent): Promise<EventDecryptionResult> => {
       const eventId = event.getId() ?? '';
       const failureCode = failureQueues.get(eventId)?.shift();
@@ -575,6 +638,12 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     activeSessionBackupVersion: undefined,
     keyBackupInfo: null,
     keyBackupTrust: { trusted: false, matchesDecryptionKey: false },
+    uiaChallenges: [],
+    omitRecoveryKeyEncoding: false,
+    uiaRequestCount: 0,
+    pendingUIARequests: 0,
+    deferredUIARequest: undefined,
+    releaseDeferredUIARequest: undefined,
   };
   const fakeCrypto = createFakeCrypto(cryptoState, cryptoCalls, failNamedOperation);
   const crypto = options.crypto === false ? undefined : fakeCrypto.crypto;
@@ -588,14 +657,18 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     lastSeenIp?: string;
     lastSeenTs?: number;
   }[] = [];
-  client.getDevices = (async () => ({
-    devices: devices.map((device) => ({
-      device_id: device.deviceId,
-      ...(device.displayName !== undefined ? { display_name: device.displayName } : {}),
-      ...(device.lastSeenIp !== undefined ? { last_seen_ip: device.lastSeenIp } : {}),
-      ...(device.lastSeenTs !== undefined ? { last_seen_ts: device.lastSeenTs } : {}),
-    })),
-  })) as typeof client.getDevices;
+  client.getDevices = (async () => {
+    cryptoCalls.push('devices.refresh');
+    failNamedOperation('devices.refresh');
+    return {
+      devices: devices.map((device) => ({
+        device_id: device.deviceId,
+        ...(device.displayName !== undefined ? { display_name: device.displayName } : {}),
+        ...(device.lastSeenIp !== undefined ? { last_seen_ip: device.lastSeenIp } : {}),
+        ...(device.lastSeenTs !== undefined ? { last_seen_ts: device.lastSeenTs } : {}),
+      })),
+    };
+  }) as typeof client.getDevices;
   client.getCrypto = (() => crypto) as typeof client.getCrypto;
   let notifications: readonly SyncFixtureNotification[] = [];
   const directRooms = new Set<string>();
@@ -1177,11 +1250,39 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     get cryptoCalls() {
       return [...cryptoCalls];
     },
+    get operationLog() {
+      return [...cryptoCalls];
+    },
     get importedKeysJson() {
       return cryptoState.importedKeysJson;
     },
+    get uiaRequestCount() {
+      return cryptoState.uiaRequestCount;
+    },
+    get pendingUIARequests() {
+      return cryptoState.pendingUIARequests;
+    },
     failNextOperation(operation, failure) {
       operationFailures.push({ operation, failure });
+    },
+    recordOperation(operation) {
+      cryptoCalls.push(operation);
+      failNamedOperation(operation);
+    },
+    queueUIAChallenges(challenges) {
+      cryptoState.uiaChallenges.push(...challenges);
+    },
+    omitNextRecoveryKeyEncoding() {
+      cryptoState.omitRecoveryKeyEncoding = true;
+    },
+    deferNextUIARequest() {
+      cryptoState.deferredUIARequest = new Promise<void>((resolve) => {
+        cryptoState.releaseDeferredUIARequest = resolve;
+      });
+    },
+    releaseDeferredUIARequest() {
+      cryptoState.releaseDeferredUIARequest?.();
+      cryptoState.releaseDeferredUIARequest = undefined;
     },
     setRoomSummaryResponse(roomIdOrAlias, response) {
       roomSummaryResponses.set(roomIdOrAlias, response);

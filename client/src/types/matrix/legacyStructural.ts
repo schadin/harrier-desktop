@@ -7,7 +7,6 @@ import type {
   MatrixRawEvent,
 } from './protocol';
 import type { IPushRule } from './pushRules';
-import type { UIAuthCallback } from './uia';
 
 const JOIN_RULE = {
   Public: 'public',
@@ -330,24 +329,6 @@ export interface MatrixClientCommandsLike extends MatrixClientLike {
   readonly http: MatrixHttpLike;
 }
 
-export interface GeneratedSecretStorageKeyLike {
-  privateKey: Uint8Array;
-  encodedPrivateKey?: string;
-}
-
-export interface MatrixCryptoLike {
-  createRecoveryKeyFromPassphrase(passphrase?: string): Promise<GeneratedSecretStorageKeyLike>;
-  bootstrapSecretStorage(options: {
-    createSecretStorageKey: () => Promise<GeneratedSecretStorageKeyLike>;
-    setupNewSecretStorage: boolean;
-  }): Promise<void>;
-  bootstrapCrossSigning(options: {
-    setupNewCrossSigning: boolean;
-    authUploadDeviceSigningKeys: UIAuthCallback<void>;
-  }): Promise<void>;
-  resetKeyBackup(): Promise<void>;
-}
-
 export type TimelineEventHandler = (
   event: MatrixEventLike,
   room: RoomLike | undefined,
@@ -375,7 +356,7 @@ export interface MatrixClientCallLike extends MatrixClientLike {
 
   getSafeUserId(): string;
   getDeviceId(): string | null;
-  getCrypto(): MatrixCryptoLike | undefined;
+  getCrypto(): unknown;
   sendEvent(roomId: string, eventType: string, content: MatrixContent): Promise<unknown>;
   decryptEventIfNeeded(event: MatrixEventLike): Promise<void>;
 }

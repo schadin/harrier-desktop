@@ -453,6 +453,37 @@ export type BackupProgressView =
   | { readonly status: 'loading'; readonly data: BackupProgressDataView }
   | { readonly status: 'done' };
 
+export type UIAFlowView = {
+  readonly stages: readonly string[];
+};
+
+export type UIAChallengeView = {
+  readonly session?: string;
+  readonly completed?: readonly string[];
+  readonly flows?: readonly UIAFlowView[];
+  readonly params?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly errcode?: string;
+  readonly error?: string;
+};
+
+export type UIAAuthDict = {
+  readonly type?: string;
+  readonly session?: string;
+  readonly [key: string]: unknown;
+};
+
+export type VerificationSetupOperationView =
+  | {
+      readonly id: string;
+      readonly phase: 'uia';
+      readonly challenge: UIAChallengeView;
+    }
+  | {
+      readonly id: string;
+      readonly phase: 'complete';
+      readonly recoveryKey: string;
+    };
+
 export type VerificationPhaseView =
   | 'unsent'
   | 'requested'
