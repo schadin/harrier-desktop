@@ -31,6 +31,9 @@ export type SyncFixtureMessage = {
   readonly redactionEventId?: string;
   readonly threadRoot?: string;
   readonly timestamp?: number;
+  readonly eventType?: string;
+  readonly content?: Record<string, unknown>;
+  readonly stateKey?: string;
 };
 
 export type SyncFixtureReaction = {
@@ -72,6 +75,16 @@ export type SyncFixtureRoom = {
   readonly history?: {
     readonly messages: readonly SyncFixtureMessage[];
     readonly nextToken?: string;
+  };
+  readonly range?: {
+    readonly timestamp: number;
+    readonly eventId: string;
+    readonly startToken?: string;
+    readonly pages: readonly {
+      readonly from?: string;
+      readonly messages: readonly SyncFixtureMessage[];
+      readonly nextToken?: string;
+    }[];
   };
   readonly typing?: readonly string[];
   readonly unread?: { readonly total: number; readonly highlight: number };

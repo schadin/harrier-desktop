@@ -63,6 +63,9 @@ import {
   type SyncView,
   type TimelineItem,
   type TimelineView,
+  type TimelineRangeEventView,
+  type TimelineRangePage,
+  type TimelineRangeQuery,
   type WritableSnapshotStore,
   readPowerLevel,
 } from '@harrier/core';
@@ -76,7 +79,10 @@ import {
   MatrixClient,
   MatrixEvent,
   MatrixEventEvent,
+  type MatrixError,
   NotificationCountType,
+  Preset,
+  Visibility,
   Room,
   RoomEvent,
   RoomMemberEvent,
@@ -954,6 +960,76 @@ const toPublicRoomView = (room: Record<string, unknown>): PublicRoomView => ({
   worldReadable: room.world_readable === true,
   guestCanJoin: room.guest_can_join === true,
 });
+
+
+type TimelineRangeRequest =
+  | { readonly kind: 'timestamp'; readonly timestamp: number; readonly limit: number }
+  | { readonly kind: 'token'; readonly token: string; readonly limit: number };
+
+const validateTimelineRangeQuery = (
+  query: TimelineRangeQuery
+): CoreResult<TimelineRangeRequest> => {
+  if (!isPlainRecord(query)) {
+    return { ok: false, error: new CoreError('invalid-request', 'Invalid timeline range query') };
+  }
+  const hasTimestamp = Object.prototype.hasOwnProperty.call(query, 'timestamp');
+  const hasToken = Object.prototype.hasOwnProperty.call(query, 'token');
+  if (hasTimestamp === hasToken) {
+    return { ok: false, error: new CoreError('invalid-request', 'Expected one range anchor') };
+  }
+  const limit = query.limit === undefined ? 20 : query.limit;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit <= 0) {
+    return { ok: false, error: new CoreError('invalid-request', 'Invalid range limit') };
+  }
+  if (hasTimestamp) {
+    const { timestamp } = query;
+    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) {
+      return { ok: false, error: new CoreError('invalid-request', 'Invalid range timestamp') };
+    }
+    return { ok: true, value: { kind: 'timestamp', timestamp, limit } };
+  }
+  const { token } = query;
+  if (typeof token !== 'string' || token.length === 0) {
+    return { ok: false, error: new CoreError('invalid-request', 'Invalid range token') };
+  }
+  return { ok: true, value: { kind: 'token', token, limit } };
+};
+
+const toTimelineRangeEventView = (roomId: string, event: unknown): TimelineRangeEventView => {
+  if (!isPlainRecord(event)) {
+    throw new CoreError('invalid-request', 'Invalid timeline range event');
+  }
+  const eventId = stringOrUndefined(event.event_id);
+  const sender = stringOrUndefined(event.sender);
+  const type = stringOrUndefined(event.type);
+  if (!eventId || !sender || type === undefined || !isPlainRecord(event.content)) {
+    throw new CoreError('invalid-request', 'Invalid timeline range event');
+  }
+  const timestamp = numberOrUndefined(event.origin_server_ts);
+  const stateKey = stringOrUndefined(event.state_key);
+  const unsigned = isPlainRecord(event.unsigned) ? event.unsigned : undefined;
+  return {
+    eventId,
+    roomId,
+    sender,
+    type,
+    content: event.content as JsonObject,
+    ...(timestamp !== undefined ? { timestamp } : {}),
+    ...(stateKey !== undefined ? { stateKey } : {}),
+    redacted: unsigned?.redacted_because !== undefined,
+  };
+};
+
+const toTimelineRangePage = (roomId: string, response: unknown): TimelineRangePage => {
+  if (!isPlainRecord(response) || !Array.isArray(response.chunk)) {
+    throw new CoreError('invalid-request', 'Invalid timeline range page');
+  }
+  const nextToken = stringOrUndefined(response.end);
+  return {
+    events: response.chunk.map((event) => toTimelineRangeEventView(roomId, event)),
+    ...(nextToken !== undefined && nextToken.length > 0 ? { nextToken } : {}),
+  };
+};
 
 const toFederatedRoomSummaryView = (response: unknown): FederatedRoomSummaryView => {
   if (!isPlainRecord(response) || typeof response.room_id !== 'string') {
@@ -2152,6 +2228,12 @@ export function createMatrixJsCore(
   const uploadPromises = new Map<string, Promise<UploadResponse>>();
   let uploadCounter = 0;
   let sendCounter = 0;
+  const redactionRetries = new Map<
+    string,
+    { readonly localId: string; completion?: Promise<CoreResult<string>> }
+  >();
+  const redactionRetryKey = (roomId: string, eventId: string): string =>
+    JSON.stringify([roomId, eventId]);
   const pendingEventOf = (localId: string): { room: Room; event: MatrixEvent } | undefined => {
     const roomId = sendRooms.get(localId);
     const room = roomId ? client.getRoom(roomId) : undefined;
@@ -2189,13 +2271,30 @@ export function createMatrixJsCore(
   const refreshSendStatuses = (): void => {
     sendStores.forEach((_store, localId) => publishSendStatus(localId));
   };
-  const sendWithTxn = (
+  type TrackedSend = {
+    readonly result: CoreResult<string>;
+    readonly completion: Promise<unknown>;
+  };
+  const trackSendCompletion = (localId: string, completion: Promise<unknown>): Promise<unknown> => {
+    const found = pendingEventOf(localId);
+    if (found) sendEvents.set(localId, found.event);
+    completion.then(
+      () => publishSendStatus(localId),
+      () => publishSendStatus(localId)
+    );
+    publishSendStatus(localId);
+    return completion;
+  };
+  const sendWithTxnCompletion = (
     roomId: string,
     send: (txnId: string) => Promise<unknown>
-  ): CoreResult<string> => {
+  ): TrackedSend => {
     const room = client.getRoom(roomId);
     if (!room) {
-      return { ok: false, error: new CoreError('not-found', `Unknown room ${roomId}`) };
+      return {
+        result: { ok: false, error: new CoreError('not-found', `Unknown room ${roomId}`) },
+        completion: Promise.resolve(),
+      };
     }
     sendCounter += 1;
     const localId = `harrier-local-${sendCounter}`;
@@ -2203,12 +2302,80 @@ export function createMatrixJsCore(
     if (!sendStores.has(localId)) {
       sendStores.set(localId, createSnapshotStore<SendStatusView | null>(null));
     }
-    const sent = send(localId);
-    const found = pendingEventOf(localId);
-    if (found) sendEvents.set(localId, found.event);
-    sent.then(() => publishSendStatus(localId)).catch(() => publishSendStatus(localId));
-    publishSendStatus(localId);
-    return { ok: true, value: localId };
+    const completion = trackSendCompletion(localId, send(localId));
+    return { result: { ok: true, value: localId }, completion };
+  };
+  const sendWithTxn = (
+    roomId: string,
+    send: (txnId: string) => Promise<unknown>
+  ): CoreResult<string> => sendWithTxnCompletion(roomId, send).result;
+  // Confirmed redactions bypass the SDK scheduler so its built-in 429 retries cannot
+  // turn a failed call into success; the adapter owns retry of this exact echo.
+  const sendRedactionTransport = (room: Room, event: MatrixEvent): Promise<unknown> => {
+    const txnId = event.getTxnId();
+    const targetId = event.event.redacts;
+    if (!txnId || !targetId) {
+      return Promise.reject(new CoreError('invalid-request', 'Invalid redaction echo'));
+    }
+    const path = `/rooms/${encodeURIComponent(room.roomId)}/redact/${encodeURIComponent(
+      targetId
+    )}/${encodeURIComponent(txnId)}`;
+    return client.http
+      .authedRequest<{ event_id?: unknown }>(Method.Put, path, undefined, event.getWireContent())
+      .then((response) => {
+        if (typeof response.event_id !== 'string' || response.event_id.length === 0) {
+          throw new CoreError('invalid-request', 'Invalid redaction response');
+        }
+        room.updatePendingEvent(event, EventStatus.SENT, response.event_id);
+        return response;
+      })
+      .catch((error) => {
+        try {
+          Object.assign(event, { error: error as MatrixError });
+          room.updatePendingEvent(event, EventStatus.NOT_SENT);
+        } catch {
+          // Preserve the transport error if the echo was cancelled mid-flight.
+        }
+        throw error;
+      });
+  };
+  const sendRedactionWithTxn = (roomId: string, eventId: string, reason?: string): TrackedSend =>
+    sendWithTxnCompletion(roomId, (txnId) => {
+      const room = client.getRoom(roomId);
+      if (!room) return Promise.reject(new CoreError('not-found', `Unknown room ${roomId}`));
+      const event = new MatrixEvent({
+        type: EventType.RoomRedaction,
+        content: { reason: reason ?? '' },
+        redacts: eventId,
+        event_id: `~${roomId}:${txnId}`,
+        sender: client.getUserId() ?? undefined,
+        room_id: roomId,
+        origin_server_ts: Date.now(),
+      });
+      event.setTxnId(txnId);
+      event.setStatus(EventStatus.SENDING);
+      room.addPendingEvent(event, txnId);
+      if (event.status === EventStatus.NOT_SENT) {
+        return Promise.reject(new Error('Event blocked by other events not yet sent'));
+      }
+      return sendRedactionTransport(room, event);
+    });
+  const completeRedaction = async (
+    key: string,
+    retry: { readonly localId: string; completion?: Promise<CoreResult<string>> },
+    completion: Promise<unknown>
+  ): Promise<CoreResult<string>> => {
+    try {
+      await completion;
+      redactionRetries.delete(key);
+      return { ok: true, value: retry.localId };
+    } catch (error) {
+      const normalized = normalizeMatrixError(error);
+      Object.assign(retry, { completion: undefined });
+      if (normalized.code === 'rate-limited') redactionRetries.set(key, retry);
+      else redactionRetries.delete(key);
+      return { ok: false, error: normalized };
+    }
   };
   const buildLiveTimeline = (roomId: string) => {
     const room = client.getRoom(roomId) ?? undefined;
@@ -3794,6 +3961,39 @@ export function createMatrixJsCore(
           return { ok: false, error: normalizeMatrixError(error) };
         }
       },
+      async createDm(params): Promise<CoreResult<string>> {
+        if (
+          !Array.isArray(params.userIds) ||
+          params.userIds.length === 0 ||
+          typeof params.encrypted !== 'boolean' ||
+          (params.version !== undefined &&
+            (typeof params.version !== 'string' || params.version.length === 0))
+        ) {
+          return { ok: false, error: new CoreError('invalid-request', 'Invalid DM parameters') };
+        }
+        const initialState: ICreateRoomStateEvent[] = params.encrypted
+          ? [
+              {
+                type: 'm.room.encryption',
+                state_key: '',
+                content: { algorithm: 'm.megolm.v1.aes-sha2' },
+              },
+            ]
+          : [];
+        try {
+          const result = await client.createRoom({
+            ...(params.version !== undefined ? { room_version: params.version } : {}),
+            is_direct: true,
+            invite: [...params.userIds],
+            visibility: Visibility.Private,
+            preset: Preset.TrustedPrivateChat,
+            initial_state: initialState,
+          });
+          return { ok: true, value: result.room_id };
+        } catch (error) {
+          return { ok: false, error: normalizeMatrixError(error) };
+        }
+      },
       async upgrade(roomId, params): Promise<CoreResult<string>> {
         try {
           const response = await client.http.authedRequest<{ replacement_room?: string }>(
@@ -4079,6 +4279,54 @@ export function createMatrixJsCore(
           resolveAndPublishEvent(roomId, eventId, lifecycleEpoch, store).catch(() => undefined);
         }
         return store;
+      },
+      async eventsRange(roomId, query): Promise<CoreResult<TimelineRangePage>> {
+        const validated = validateTimelineRangeQuery(query);
+        if (!validated.ok) return validated;
+        const request = validated.value;
+        try {
+          let response: unknown;
+          if (request.kind === 'token') {
+            response = await client.createMessagesRequest(
+              roomId,
+              request.token,
+              request.limit,
+              Direction.Forward,
+              undefined
+            );
+          } else {
+            const anchor = await client.timestampToEvent(
+              roomId,
+              request.timestamp,
+              Direction.Forward
+            );
+            if (typeof anchor.event_id !== 'string' || anchor.event_id.length === 0) {
+              return {
+                ok: false,
+                error: new CoreError('invalid-request', 'Invalid timestamp anchor'),
+              };
+            }
+            const context = await client.http.authedRequest<unknown>(
+              Method.Get,
+              `/rooms/${encodeURIComponent(roomId)}/context/${encodeURIComponent(anchor.event_id)}`,
+              { limit: 0 }
+            );
+            const start = isPlainRecord(context) ? context.start : undefined;
+            if (typeof start !== 'string' || start.length === 0) {
+              return { ok: true, value: { events: [] } };
+            }
+            response = await client.createMessagesRequest(
+              roomId,
+              start,
+              request.limit,
+              Direction.Forward,
+              undefined
+            );
+          }
+          return { ok: true, value: toTimelineRangePage(roomId, response) };
+        } catch (error) {
+          return { ok: false, error: normalizeMatrixError(error) };
+        }
       },
     },
     presence: {
@@ -4883,6 +5131,37 @@ export function createMatrixJsCore(
             reason: reason ?? '',
           } as never)
         );
+      },
+      async redactConfirmed(roomId, eventId, reason): Promise<CoreResult<string>> {
+        const key = redactionRetryKey(roomId, eventId);
+        let retry = redactionRetries.get(key);
+        if (retry?.completion) return retry.completion;
+        let tracked: TrackedSend | undefined;
+        if (retry) {
+          const found = pendingEventOf(retry.localId);
+          if (found && found.event.status === EventStatus.NOT_SENT) {
+            let completion: Promise<unknown>;
+            try {
+              found.room.updatePendingEvent(found.event, EventStatus.SENDING);
+              completion = sendRedactionTransport(found.room, found.event);
+            } catch (error) {
+              completion = Promise.reject(error);
+            }
+            tracked = {
+              result: { ok: true, value: retry.localId },
+              completion: trackSendCompletion(retry.localId, completion),
+            };
+          } else {
+            redactionRetries.delete(key);
+            retry = undefined;
+          }
+        }
+        if (!tracked) tracked = sendRedactionWithTxn(roomId, eventId, reason);
+        if (!tracked.result.ok) return tracked.result;
+        const activeRetry = retry ?? { localId: tracked.result.value };
+        const completion = completeRedaction(key, activeRetry, tracked.completion);
+        activeRetry.completion = completion;
+        return completion;
       },
       async cancel(localId) {
         const found = pendingEventOf(localId);

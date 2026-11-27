@@ -1637,4 +1637,90 @@ export const roomsCases = [
       }
     }
   ),
+
+  contractTest('createDm creates an encrypted room for multiple users', async (harness) => {
+    const core = await harness.create();
+    try {
+      const result = await core.rooms.createDm({
+        userIds: ['@alice:example.org', '@bob:example.org'],
+        encrypted: true,
+      });
+      expect(result).toStrictEqual({ ok: true, value: '!created:example.org' });
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
+
+  contractTest('createDm creates an unencrypted room', async (harness) => {
+    const core = await harness.create();
+    try {
+      const result = await core.rooms.createDm({
+        userIds: ['@alice:example.org'],
+        encrypted: false,
+      });
+      expect(result).toStrictEqual({ ok: true, value: '!created:example.org' });
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
+
+  contractTest('createDm accepts an explicit room version', async (harness) => {
+    const core = await harness.create();
+    try {
+      const result = await core.rooms.createDm({
+        userIds: ['@alice:example.org'],
+        encrypted: true,
+        version: '12',
+      });
+      expect(result).toStrictEqual({ ok: true, value: '!created:example.org' });
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
+
+  contractTest('createDm normalizes createRoom failures', async (harness) => {
+    const core = await harness.create();
+    const failures = [
+      {
+        httpStatus: 429,
+        errcode: 'M_LIMIT_EXCEEDED',
+        error: 'Slow down',
+        code: 'rate-limited',
+        retryable: true,
+      },
+      {
+        httpStatus: 403,
+        errcode: 'M_FORBIDDEN',
+        error: 'Forbidden',
+        code: 'forbidden',
+        retryable: false,
+      },
+    ] as const;
+    try {
+      await failures.reduce(async (previous, failure) => {
+        await previous;
+        harness.failNextOperation('/createRoom', {
+          operation: '/createRoom',
+          ...failure,
+          ...(failure.httpStatus === 429 ? { retryAfterMs: 900 } : {}),
+        });
+        const result = await core.rooms.createDm({
+          userIds: ['@alice:example.org'],
+          encrypted: true,
+        });
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error).toMatchObject({
+            code: failure.code,
+            retryable: failure.retryable,
+            httpStatus: failure.httpStatus,
+            errcode: failure.errcode,
+          });
+          if (failure.httpStatus === 429) expect(result.error.retryAfterMs).toBe(900);
+        }
+      }, Promise.resolve());
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
 ];

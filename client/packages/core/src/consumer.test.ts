@@ -4,8 +4,10 @@ import type {
   CoreCapabilities,
   CoreResult,
   CryptoModule,
+  EventId,
   HarrierCore,
   OwnProfileUpdate,
+  RoomId,
   RoomSummaryView,
   RoomView,
   ThreepidMediumView,
@@ -25,6 +27,9 @@ import type {
   UIAFlowView,
   VerificationSetupInput,
   VerificationSetupOperationView,
+  TimelineRangePage,
+  TimelineRangeQuery,
+  UserId,
 } from './index';
 
 describe('public contract consumer', () => {
@@ -153,6 +158,22 @@ describe('public contract consumer', () => {
       readonly session?: string;
       readonly [key: string]: unknown;
     }>();
+  });
+
+  it('exposes timeline range and confirmed redaction signatures without SDK types', () => {
+    expectTypeOf<HarrierCore['timeline']['eventsRange']>().toEqualTypeOf<
+      (roomId: RoomId, query: TimelineRangeQuery) => Promise<CoreResult<TimelineRangePage>>
+    >();
+    expectTypeOf<HarrierCore['send']['redactConfirmed']>().toEqualTypeOf<
+      (roomId: RoomId, eventId: EventId, reason?: string) => Promise<CoreResult<string>>
+    >();
+    expectTypeOf<HarrierCore['rooms']['createDm']>().toEqualTypeOf<
+      (params: {
+        readonly userIds: readonly UserId[];
+        readonly encrypted: boolean;
+        readonly version?: string;
+      }) => Promise<CoreResult<RoomId>>
+    >();
   });
 
   it('exposes own profile updates and homeserver 3PID views', () => {

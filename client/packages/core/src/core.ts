@@ -49,6 +49,8 @@ import type {
   TimelineView,
   TimelineItem,
   TimelineSourceView,
+  TimelineRangePage,
+  TimelineRangeQuery,
   SendStatusView,
   UploadView,
   ThirdPartyProtocolView,
@@ -203,6 +205,11 @@ export type RoomsModule = {
   ): Promise<CoreResult<void>>;
   reportRoom(roomId: RoomId, reason: string): Promise<CoreResult<void>>;
   createRoom(params: CreateRoomParams): Promise<CoreResult<RoomId>>;
+  createDm(params: {
+    readonly userIds: readonly UserId[];
+    readonly encrypted: boolean;
+    readonly version?: string;
+  }): Promise<CoreResult<RoomId>>;
   upgrade(roomId: RoomId, params: RoomUpgradeParams): Promise<CoreResult<RoomId>>;
   searchDirectory(params: DirectorySearchParams): Promise<CoreResult<PublicRoomsResult>>;
   hierarchy(roomId: RoomId, params: HierarchyParams): Promise<CoreResult<PublicRoomsResult>>;
@@ -249,6 +256,7 @@ export type TimelineModule = {
   event(roomId: RoomId, eventId: EventId): Promise<CoreResult<TimelineItem | null>>;
   source(roomId: RoomId, eventId: EventId): Promise<CoreResult<TimelineSourceView | null>>;
   observeEvent(roomId: RoomId, eventId: EventId): SnapshotStore<TimelineItem | null | undefined>;
+  eventsRange(roomId: RoomId, query: TimelineRangeQuery): Promise<CoreResult<TimelineRangePage>>;
 };
 
 export type OwnProfileUpdate = {
@@ -391,6 +399,7 @@ export type SendModule = {
     shortcode?: string
   ): Promise<CoreResult<string>>;
   redact(roomId: RoomId, eventId: EventId, reason?: string): Promise<CoreResult<string>>;
+  redactConfirmed(roomId: RoomId, eventId: EventId, reason?: string): Promise<CoreResult<string>>;
   cancel(localId: string): Promise<CoreResult<void>>;
   resend(localId: string): Promise<CoreResult<void>>;
   status(localId: string): SnapshotStore<SendStatusView | null>;

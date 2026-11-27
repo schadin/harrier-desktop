@@ -1,4 +1,5 @@
 import { expect } from 'vitest';
+import type { CoreContractHarness } from '../harness';
 import { contractTest } from '../suite';
 
 const flush = async (): Promise<void> => {
@@ -8,6 +9,13 @@ const flush = async (): Promise<void> => {
   await new Promise<void>((resolve) => {
     setTimeout(resolve, 0);
   });
+};
+
+const lastRedactionLocalId = (harness: CoreContractHarness): string => {
+  const calls = harness.getCalls().filter((call) => call.path.includes('/redact/'));
+  const path = calls[calls.length - 1]?.path;
+  if (!path) throw new Error('Expected a redaction transport call');
+  return path.split('/').pop() ?? '';
 };
 
 export const sendCases = [
@@ -250,4 +258,189 @@ export const sendCases = [
       await harness.dispose(core);
     }
   }),
+
+  contractTest(
+    'redactConfirmed resolves after transport with a sent tracked echo',
+    async (harness) => {
+      const core = await harness.create();
+      const roomId = '!confirmed:example.org';
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId,
+              membership: 'join',
+              messages: [{ eventId: '$1', sender: '@alice:example.org', body: 'hi' }],
+            },
+          ],
+        });
+        const result = await core.send.redactConfirmed(roomId, '$1', 'spam');
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(typeof result.value).toBe('string');
+        expect(core.send.status(result.value).getSnapshot().value).toMatchObject({
+          localId: result.value,
+          roomId,
+          status: 'sent',
+        });
+        const calls = harness.getCalls().filter((call) => call.path.includes('/redact/'));
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.path.endsWith(result.value)).toBe(true);
+        expect(calls[0]?.body).toStrictEqual({ reason: 'spam' });
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest('redactConfirmed normalizes 429 and 403 transport failures', async (harness) => {
+    const core = await harness.create();
+    const roomId = '!confirmed-errors:example.org';
+    try {
+      await harness.applySyncFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            messages: [
+              { eventId: '$limited', sender: '@alice:example.org', body: 'limited' },
+              { eventId: '$forbidden', sender: '@alice:example.org', body: 'forbidden' },
+            ],
+          },
+        ],
+      });
+      const failures = [
+        {
+          eventId: '$limited',
+          httpStatus: 429,
+          errcode: 'M_LIMIT_EXCEEDED',
+          error: 'Slow down',
+          code: 'rate-limited',
+          retryable: true,
+        },
+        {
+          eventId: '$forbidden',
+          httpStatus: 403,
+          errcode: 'M_FORBIDDEN',
+          error: 'Forbidden',
+          code: 'forbidden',
+          retryable: false,
+        },
+      ] as const;
+      await failures.reduce(async (previous, failure) => {
+        await previous;
+        harness.failNextOperation('/redact/', {
+          operation: '/redact/',
+          httpStatus: failure.httpStatus,
+          errcode: failure.errcode,
+          error: failure.error,
+          ...(failure.httpStatus === 429 ? { retryAfterMs: 750 } : {}),
+        });
+        const result = await core.send.redactConfirmed(roomId, failure.eventId, 'moderation');
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error).toMatchObject({
+            code: failure.code,
+            retryable: failure.retryable,
+            httpStatus: failure.httpStatus,
+            errcode: failure.errcode,
+          });
+          if (failure.httpStatus === 429) expect(result.error.retryAfterMs).toBe(750);
+        }
+        const localId = lastRedactionLocalId(harness);
+        expect(core.send.status(localId).getSnapshot().value?.status).toBe('failed');
+      }, Promise.resolve());
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
+
+  contractTest(
+    'redactConfirmed rejects an unknown room without transport or local echo',
+    async (harness) => {
+      const core = await harness.create();
+      try {
+        const result = await core.send.redactConfirmed('!missing:example.org', '$1');
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.code).toBe('not-found');
+        expect(harness.getCalls().filter((call) => call.path.includes('/redact/'))).toEqual([]);
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest(
+    'redactConfirmed resends the same failed echo after a rate limit',
+    async (harness) => {
+      const core = await harness.create();
+      const roomId = '!confirmed-retry:example.org';
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId,
+              membership: 'join',
+              messages: [{ eventId: '$1', sender: '@alice:example.org', body: 'hi' }],
+            },
+          ],
+        });
+        harness.failNextOperation('/redact/', {
+          operation: '/redact/',
+          httpStatus: 429,
+          errcode: 'M_LIMIT_EXCEEDED',
+          error: 'Slow down',
+          retryAfterMs: 500,
+        });
+        const failed = await core.send.redactConfirmed(roomId, '$1', 'spam');
+        expect(failed.ok).toBe(false);
+        const localId = lastRedactionLocalId(harness);
+        expect(core.send.status(localId).getSnapshot().value?.status).toBe('failed');
+        const firstCall = harness.getCalls().find((call) => call.path.includes('/redact/'));
+
+        const retried = await core.send.redactConfirmed(roomId, '$1', 'spam');
+        expect(retried).toStrictEqual({ ok: true, value: localId });
+        expect(core.send.status(localId).getSnapshot().value?.status).toBe('sent');
+        const calls = harness.getCalls().filter((call) => call.path.includes('/redact/'));
+        expect(calls).toHaveLength(2);
+        expect(calls[1]?.path).toBe(firstCall?.path);
+        expect(calls[1]?.body).toStrictEqual(firstCall?.body);
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest(
+    'immediate redact still returns a local id when transport is rate limited',
+    async (harness) => {
+      const core = await harness.create();
+      const roomId = '!immediate-redact:example.org';
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId,
+              membership: 'join',
+              messages: [{ eventId: '$1', sender: '@alice:example.org', body: 'hi' }],
+            },
+          ],
+        });
+        harness.failNextOperation('/redact/', {
+          operation: '/redact/',
+          httpStatus: 429,
+          errcode: 'M_LIMIT_EXCEEDED',
+          error: 'Slow down',
+        });
+        const result = await core.send.redact(roomId, '$1');
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        await flush();
+        expect(core.send.status(result.value).getSnapshot().value?.status).toBe('failed');
+        expect(harness.getCalls().filter((call) => call.path.includes('/redact/'))).toHaveLength(1);
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
 ];

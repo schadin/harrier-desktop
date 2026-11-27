@@ -1532,3 +1532,329 @@ describe('matrix-js federated room queries', () => {
     }
   });
 });
+
+describe('matrix-js timeline range transport', () => {
+  it('uses timestamp, context, then one forward messages request with exact queries', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const roomId = '!range+room:example.org';
+    const eventId = '$anchor/1';
+    const startToken = 'range/start +';
+    try {
+      await driver.applyFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            range: {
+              timestamp: 123,
+              eventId,
+              startToken,
+              pages: [
+                {
+                  from: startToken,
+                  messages: [{ eventId: '$one', sender: '@alice:example.org', body: 'one' }],
+                },
+              ],
+            },
+          },
+        ],
+      });
+      expect(await core.timeline.eventsRange(roomId, { timestamp: 123 })).toMatchObject({
+        ok: true,
+      });
+      expect(
+        driver.getCalls().filter((call) => {
+          const { path } = call;
+          return (
+            path.endsWith('/timestamp_to_event') ||
+            path.includes('/context/') ||
+            path.endsWith('/messages')
+          );
+        })
+      ).toStrictEqual([
+        {
+          method: 'GET',
+          path: `/rooms/${encodeURIComponent(roomId)}/timestamp_to_event`,
+          query: { ts: '123', dir: 'f' },
+        },
+        {
+          method: 'GET',
+          path: `/rooms/${encodeURIComponent(roomId)}/context/${encodeURIComponent(eventId)}`,
+          query: { limit: 0 },
+        },
+        {
+          method: 'GET',
+          path: `/rooms/${encodeURIComponent(roomId)}/messages`,
+          query: { limit: '20', dir: 'f', from: startToken },
+        },
+      ]);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('uses only a token-based messages request for later pages', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const roomId = '!range-token:example.org';
+    try {
+      await driver.applyFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            range: {
+              timestamp: 123,
+              eventId: '$anchor',
+              startToken: 'range-start',
+              pages: [
+                {
+                  from: 'range-next',
+                  messages: [
+                    { eventId: '$two', sender: '@bob:example.org', body: 'two', timestamp: 456 },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+      expect(await core.timeline.eventsRange(roomId, { token: 'range-next', limit: 2 })).toEqual({
+        ok: true,
+        value: {
+          events: [
+            {
+              eventId: '$two',
+              roomId,
+              sender: '@bob:example.org',
+              type: 'm.room.message',
+              content: { msgtype: 'm.text', body: 'two' },
+              timestamp: 456,
+              redacted: false,
+            },
+          ],
+        },
+      });
+      expect(driver.getCalls().filter((call) => call.path.endsWith('/messages'))).toStrictEqual([
+        {
+          method: 'GET',
+          path: `/rooms/${encodeURIComponent(roomId)}/messages`,
+          query: { limit: '2', dir: 'f', from: 'range-next' },
+        },
+      ]);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+});
+
+describe('matrix-js confirmed redaction', () => {
+  it('keeps the tracked echo sending until deferred transport completes', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const roomId = '!confirmed-deferred:example.org';
+    const originalRequest = driver.client.http.authedRequest;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requestSpy = vi.spyOn(driver.client.http, 'authedRequest').mockImplementation((async (
+      ...args: Parameters<typeof originalRequest>
+    ) => {
+      if (args[1].includes('/redact/')) await gate;
+      return originalRequest(...args);
+    }) as typeof originalRequest);
+    let completion: ReturnType<typeof core.send.redactConfirmed> | undefined;
+    try {
+      await driver.applyFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            messages: [{ eventId: '$1', sender: '@alice:example.org', body: 'hi' }],
+          },
+        ],
+      });
+      let settled = false;
+      completion = core.send.redactConfirmed(roomId, '$1', 'spam').then((result) => {
+        settled = true;
+        return result;
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      const localEcho = driver.client
+        .getRoom(roomId)
+        ?.getLiveTimeline()
+        .getEvents()
+        .find((event) => event.isRedaction());
+      const localId = localEcho?.getTxnId();
+      expect(typeof localId).toBe('string');
+      if (typeof localId !== 'string') throw new Error('Expected a tracked local echo');
+      expect(settled).toBe(false);
+      expect(core.send.status(localId).getSnapshot().value?.status).toBe('sending');
+
+      release();
+      expect(await completion).toStrictEqual({ ok: true, value: localId });
+      expect(core.send.status(localId).getSnapshot().value?.status).toBe('sent');
+    } finally {
+      release();
+      if (completion) await completion;
+      requestSpy.mockRestore();
+      await core.auth.stop();
+    }
+  });
+
+  it('resends the failed redaction event object after a rate limit', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const roomId = '!confirmed-resend:example.org';
+    try {
+      await driver.applyFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            messages: [{ eventId: '$1', sender: '@alice:example.org', body: 'hi' }],
+          },
+        ],
+      });
+      driver.failNextOperation('/redact/', {
+        httpStatus: 429,
+        errcode: 'M_LIMIT_EXCEEDED',
+        error: 'Slow down',
+        retryAfterMs: 500,
+      });
+      const failed = await core.send.redactConfirmed(roomId, '$1', 'spam');
+      expect(failed.ok).toBe(false);
+      const room = driver.client.getRoom(roomId);
+      const localEcho = room
+        ?.getLiveTimeline()
+        .getEvents()
+        .find((event) => event.isRedaction());
+      const localId = localEcho?.getTxnId();
+      expect(typeof localId).toBe('string');
+      if (typeof localId !== 'string') throw new Error('Expected a tracked local echo');
+      expect(localEcho?.status).toBe(EventStatus.NOT_SENT);
+
+      expect(await core.send.redactConfirmed(roomId, '$1', 'spam')).toStrictEqual({
+        ok: true,
+        value: localId,
+      });
+      const redactionEchoes = room
+        ?.getLiveTimeline()
+        .getEvents()
+        .filter((event) => event.isRedaction());
+      expect(redactionEchoes).toHaveLength(1);
+      expect(redactionEchoes?.[0]).toBe(localEcho);
+      expect(room?.getEventForTxnId(localId)).toBe(localEcho);
+      expect(core.send.status(localId).getSnapshot().value?.status).toBe('sent');
+      const calls = driver.getCalls().filter((call) => call.path.includes('/redact/'));
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.path).toBe(calls[1]?.path);
+      expect(calls[0]?.body).toStrictEqual(calls[1]?.body);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+});
+
+describe('matrix-js direct message creation', () => {
+  it('sends one atomic encrypted multi-invite body and copies the invite list', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const userIds = ['@alice:example.org', '@bob:example.org'];
+    const createRoomSpy = vi.spyOn(driver.client, 'createRoom');
+    try {
+      expect(await core.rooms.createDm({ userIds, encrypted: true })).toStrictEqual({
+        ok: true,
+        value: '!created:example.org',
+      });
+      const body = {
+        is_direct: true,
+        invite: ['@alice:example.org', '@bob:example.org'],
+        visibility: 'private',
+        preset: 'trusted_private_chat',
+        initial_state: [
+          {
+            type: 'm.room.encryption',
+            state_key: '',
+            content: { algorithm: 'm.megolm.v1.aes-sha2' },
+          },
+        ],
+      };
+      const calls = driver
+        .getCalls()
+        .filter((call) => call.path === '/createRoom' || call.path.endsWith('/invite'));
+      expect(calls).toStrictEqual([{ method: 'POST', path: '/createRoom', body }]);
+      const request = createRoomSpy.mock.calls[0]?.[0];
+      expect(request?.invite).not.toBe(userIds);
+      userIds.reverse();
+      expect(request?.invite).toStrictEqual(body.invite);
+      expect(createRoomSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createRoomSpy.mockRestore();
+      await core.auth.stop();
+    }
+  });
+
+  it('sends an empty initial state and explicit version for an unencrypted DM', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    try {
+      expect(
+        await core.rooms.createDm({
+          userIds: ['@alice:example.org'],
+          encrypted: false,
+          version: '12',
+        })
+      ).toStrictEqual({ ok: true, value: '!created:example.org' });
+      expect(
+        driver
+          .getCalls()
+          .filter((call) => call.path === '/createRoom' || call.path.endsWith('/invite'))
+      ).toStrictEqual([
+        {
+          method: 'POST',
+          path: '/createRoom',
+          body: {
+            room_version: '12',
+            is_direct: true,
+            invite: ['@alice:example.org'],
+            visibility: 'private',
+            preset: 'trusted_private_chat',
+            initial_state: [],
+          },
+        },
+      ]);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('rejects invalid DM parameters before createRoom transport', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const requests = [
+      { userIds: [], encrypted: true },
+      { userIds: ['@alice:example.org'], encrypted: 'yes' },
+      { userIds: ['@alice:example.org'], encrypted: true, version: '' },
+    ];
+    try {
+      await requests.reduce(async (previous, request) => {
+        await previous;
+        const result = await core.rooms.createDm(request as never);
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.code).toBe('invalid-request');
+      }, Promise.resolve());
+      expect(
+        driver
+          .getCalls()
+          .filter((call) => call.path === '/createRoom' || call.path.endsWith('/invite'))
+      ).toEqual([]);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+});

@@ -877,4 +877,411 @@ export const timelineCases = [
       await harness.dispose(core);
     }
   }),
+
+  contractTest('eventsRange maps a timestamp anchor to one raw forward page', async (harness) => {
+    const core = await harness.create();
+    const roomId = '!range:example.org';
+    try {
+      await harness.applySyncFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            range: {
+              timestamp: 1_700_000_000_123,
+              eventId: '$anchor',
+              startToken: 'range-start',
+              pages: [
+                {
+                  from: 'range-start',
+                  messages: [
+                    {
+                      eventId: '$message',
+                      sender: '@alice:example.org',
+                      body: 'one',
+                      timestamp: 124,
+                    },
+                    {
+                      eventId: '$state',
+                      sender: '@bob:example.org',
+                      body: '',
+                      eventType: 'm.room.topic',
+                      stateKey: '',
+                      content: { topic: 'Rules' },
+                      timestamp: 125,
+                    },
+                  ],
+                  nextToken: 'range-next',
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const timeline = core.timeline.timeline(roomId);
+      const before = timeline.getSnapshot();
+      const result = await core.timeline.eventsRange(roomId, {
+        timestamp: 1_700_000_000_123,
+      });
+      expect(result).toStrictEqual({
+        ok: true,
+        value: {
+          events: [
+            {
+              eventId: '$message',
+              roomId,
+              sender: '@alice:example.org',
+              type: 'm.room.message',
+              content: { msgtype: 'm.text', body: 'one' },
+              timestamp: 124,
+              redacted: false,
+            },
+            {
+              eventId: '$state',
+              roomId,
+              sender: '@bob:example.org',
+              type: 'm.room.topic',
+              content: { topic: 'Rules' },
+              timestamp: 125,
+              stateKey: '',
+              redacted: false,
+            },
+          ],
+          nextToken: 'range-next',
+        },
+      });
+      expect(timeline.getSnapshot()).toBe(before);
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
+
+  contractTest(
+    'eventsRange token pagination preserves order without anchor or context events',
+    async (harness) => {
+      const core = await harness.create();
+      const roomId = '!range-pages:example.org';
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId,
+              membership: 'join',
+              range: {
+                timestamp: 100,
+                eventId: '$anchor',
+                startToken: 'range-start',
+                pages: [
+                  {
+                    from: 'range-start',
+                    messages: [{ eventId: '$one', sender: '@alice:example.org', body: 'one' }],
+                    nextToken: 'range-next',
+                  },
+                  {
+                    from: 'range-next',
+                    messages: [
+                      { eventId: '$two', sender: '@bob:example.org', body: 'two', timestamp: 102 },
+                      {
+                        eventId: '$three',
+                        sender: '@carol:example.org',
+                        body: 'three',
+                        timestamp: 103,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        const result = await core.timeline.eventsRange(roomId, { token: 'range-next', limit: 2 });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.value.events.map((event) => event.eventId)).toEqual(['$two', '$three']);
+        expect(result.value).not.toHaveProperty('nextToken');
+        expect(
+          harness
+            .getCalls()
+            .filter((call) => call.path.endsWith('/messages'))
+            .map((call) => call.path)
+        ).toEqual([`/rooms/${encodeURIComponent(roomId)}/messages`]);
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest(
+    'eventsRange returns an empty page without messages when context start is missing',
+    async (harness) => {
+      const core = await harness.create();
+      const roomId = '!range-empty:example.org';
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId,
+              membership: 'join',
+              range: {
+                timestamp: 100,
+                eventId: '$anchor',
+                pages: [
+                  {
+                    from: 'range-start',
+                    messages: [
+                      { eventId: '$unreachable', sender: '@alice:example.org', body: 'no' },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        expect(await core.timeline.eventsRange(roomId, { timestamp: 100 })).toStrictEqual({
+          ok: true,
+          value: { events: [] },
+        });
+        expect(harness.getCalls().some((call) => call.path.endsWith('/messages'))).toBe(false);
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest(
+    'eventsRange retains non-message and redacted wire type and content',
+    async (harness) => {
+      const core = await harness.create();
+      const roomId = '!range-wire:example.org';
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId,
+              membership: 'join',
+              range: {
+                timestamp: 100,
+                eventId: '$anchor',
+                startToken: 'range-start',
+                pages: [
+                  {
+                    from: 'range-start',
+                    messages: [
+                      {
+                        eventId: '$member',
+                        sender: '@bob:example.org',
+                        body: '',
+                        eventType: 'm.room.member',
+                        stateKey: '@bob:example.org',
+                        content: { membership: 'join' },
+                        timestamp: 101,
+                      },
+                      {
+                        eventId: '$reaction',
+                        sender: '@carol:example.org',
+                        body: '',
+                        eventType: 'm.reaction',
+                        content: {
+                          'm.relates_to': {
+                            rel_type: 'm.annotation',
+                            event_id: '$message',
+                            key: '👍',
+                          },
+                        },
+                        timestamp: 102,
+                      },
+                      {
+                        eventId: '$redacted',
+                        sender: '@alice:example.org',
+                        body: 'ignored',
+                        eventType: 'm.room.message',
+                        content: { msgtype: 'm.bad.encrypted', body: 'wire ciphertext' },
+                        redacted: true,
+                        timestamp: 103,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        const result = await core.timeline.eventsRange(roomId, { timestamp: 100 });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.value.events).toStrictEqual([
+          {
+            eventId: '$member',
+            roomId,
+            sender: '@bob:example.org',
+            type: 'm.room.member',
+            content: { membership: 'join' },
+            timestamp: 101,
+            stateKey: '@bob:example.org',
+            redacted: false,
+          },
+          {
+            eventId: '$reaction',
+            roomId,
+            sender: '@carol:example.org',
+            type: 'm.reaction',
+            content: {
+              'm.relates_to': { rel_type: 'm.annotation', event_id: '$message', key: '👍' },
+            },
+            timestamp: 102,
+            redacted: false,
+          },
+          {
+            eventId: '$redacted',
+            roomId,
+            sender: '@alice:example.org',
+            type: 'm.room.message',
+            content: { msgtype: 'm.bad.encrypted', body: 'wire ciphertext' },
+            timestamp: 103,
+            redacted: true,
+          },
+        ]);
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest(
+    'eventsRange keeps an empty chunk paginable when the server returns a token',
+    async (harness) => {
+      const core = await harness.create();
+      try {
+        await harness.applySyncFixture({
+          rooms: [
+            {
+              roomId: '!range-empty-chunk:example.org',
+              membership: 'join',
+              range: {
+                timestamp: 100,
+                eventId: '$anchor',
+                startToken: 'range-start',
+                pages: [{ from: 'range-start', messages: [], nextToken: 'range-next' }],
+              },
+            },
+          ],
+        });
+        expect(
+          await core.timeline.eventsRange('!range-empty-chunk:example.org', { timestamp: 100 })
+        ).toStrictEqual({
+          ok: true,
+          value: { events: [], nextToken: 'range-next' },
+        });
+      } finally {
+        await harness.dispose(core);
+      }
+    }
+  ),
+
+  contractTest('eventsRange rejects invalid queries before transport', async (harness) => {
+    const core = await harness.create();
+    const queries = [
+      null,
+      {},
+      { timestamp: Number.NaN },
+      { timestamp: Number.POSITIVE_INFINITY },
+      { timestamp: Number.NEGATIVE_INFINITY },
+      { timestamp: 1, limit: 0 },
+      { timestamp: 1, limit: -1 },
+      { timestamp: 1, limit: 1.5 },
+      { timestamp: 1, limit: Number.NaN },
+      { timestamp: 1, limit: Number.POSITIVE_INFINITY },
+      { timestamp: 1, limit: null },
+      { token: '' },
+      { timestamp: 1, token: 'range-next' },
+    ];
+    try {
+      await queries.reduce(async (previous, query) => {
+        await previous;
+        const result = await core.timeline.eventsRange('!range:example.org', query as never);
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.code).toBe('invalid-request');
+      }, Promise.resolve());
+      expect(
+        harness.getCalls().filter((call) => {
+          const { path } = call;
+          return (
+            path.endsWith('/timestamp_to_event') ||
+            path.includes('/context/') ||
+            path.endsWith('/messages')
+          );
+        })
+      ).toEqual([]);
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
+
+  contractTest('eventsRange normalizes 404 and 429 with retry metadata', async (harness) => {
+    const core = await harness.create();
+    const roomId = '!range-errors:example.org';
+    try {
+      await harness.applySyncFixture({
+        rooms: [
+          {
+            roomId,
+            membership: 'join',
+            range: {
+              timestamp: 100,
+              eventId: '$anchor',
+              startToken: 'range-start',
+              pages: [
+                {
+                  from: 'range-start',
+                  messages: [{ eventId: '$one', sender: '@alice:example.org', body: 'one' }],
+                },
+              ],
+            },
+          },
+        ],
+      });
+      harness.failNextOperation('/timestamp_to_event', {
+        operation: '/timestamp_to_event',
+        httpStatus: 404,
+        errcode: 'M_NOT_FOUND',
+        error: 'Anchor not found',
+      });
+      const missing = await core.timeline.eventsRange(roomId, { timestamp: 100 });
+      expect(missing.ok).toBe(false);
+      if (!missing.ok) {
+        expect(missing.error).toMatchObject({
+          code: 'not-found',
+          retryable: false,
+          httpStatus: 404,
+          errcode: 'M_NOT_FOUND',
+        });
+      }
+
+      harness.failNextOperation('/messages', {
+        operation: '/messages',
+        httpStatus: 429,
+        errcode: 'M_LIMIT_EXCEEDED',
+        error: 'Slow down',
+        retryAfterMs: 1250,
+        data: { retry_after_ms: 1250 },
+      });
+      const limited = await core.timeline.eventsRange(roomId, { timestamp: 100 });
+      expect(limited.ok).toBe(false);
+      if (!limited.ok) {
+        expect(limited.error).toMatchObject({
+          code: 'rate-limited',
+          retryable: true,
+          httpStatus: 429,
+          errcode: 'M_LIMIT_EXCEEDED',
+          retryAfterMs: 1250,
+          data: { retry_after_ms: 1250, errcode: 'M_LIMIT_EXCEEDED', error: 'Slow down' },
+        });
+      }
+      expect(await core.timeline.eventsRange(roomId, { timestamp: 100 })).toMatchObject({
+        ok: true,
+      });
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
 ];

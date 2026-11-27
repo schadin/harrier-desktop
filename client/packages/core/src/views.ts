@@ -236,6 +236,34 @@ export type TimelineView = {
   readonly focusedEventId?: EventId;
 };
 
+export type TimelineRangeEventView = {
+  readonly eventId: EventId;
+  readonly roomId: RoomId;
+  readonly sender: UserId;
+  readonly type: string;
+  readonly content: JsonObject;
+  readonly timestamp?: Timestamp;
+  readonly stateKey?: string;
+  readonly redacted: boolean;
+};
+
+export type TimelineRangeQuery =
+  | {
+      readonly timestamp: Timestamp;
+      readonly limit?: number;
+      readonly token?: never;
+    }
+  | {
+      readonly token: string;
+      readonly limit?: number;
+      readonly timestamp?: never;
+    };
+
+export type TimelineRangePage = {
+  readonly events: readonly TimelineRangeEventView[];
+  readonly nextToken?: string;
+};
+
 export type ServerDiscoveryView = {
   readonly 'm.homeserver': { readonly base_url: string };
   readonly [key: string]: unknown;

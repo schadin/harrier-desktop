@@ -7,6 +7,7 @@ import {
   type IEvent,
   MatrixClient,
   MatrixError,
+  MatrixScheduler,
   type RoomState,
   MatrixEvent,
   ReceiptType,
@@ -105,6 +106,7 @@ export type SyncFixtureMessage = {
   readonly redactionEventId?: string;
   readonly threadRoot?: string;
   readonly timestamp?: number;
+  readonly stateKey?: string;
 };
 
 export type SyncFixtureRoom = {
@@ -124,6 +126,16 @@ export type SyncFixtureRoom = {
   readonly history?: {
     readonly messages: readonly SyncFixtureMessage[];
     readonly nextToken?: string;
+  };
+  readonly range?: {
+    readonly timestamp: number;
+    readonly eventId: string;
+    readonly startToken?: string;
+    readonly pages: readonly {
+      readonly from?: string;
+      readonly messages: readonly SyncFixtureMessage[];
+      readonly nextToken?: string;
+    }[];
   };
   readonly typing?: readonly string[];
   readonly unread?: { readonly total: number; readonly highlight: number };
@@ -343,6 +355,7 @@ function messageEvent(roomId: string, message: SyncFixtureMessage): MatrixEvent 
     room_id: roomId,
     event_id: message.eventId,
     origin_server_ts: message.timestamp ?? 1_700_000_000_000 + eventCounter,
+    ...(message.stateKey !== undefined ? { state_key: message.stateKey } : {}),
     content,
     unsigned:
       message.redacted ||
@@ -637,6 +650,7 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     userId: TEST_USER_ID,
     accessToken: 'test-token',
     timelineSupport: true,
+    scheduler: new MatrixScheduler(() => -1),
   });
   const secretStorageKeys = options.secretStorageKeys ?? createMemorySecretStorageKeyStore();
   const secretStorageCallbacks = createSecretStorageCryptoCallbackBinding(secretStorageKeys);
@@ -724,6 +738,7 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
   const sendAttempts = new Map<string, number>();
   const knownEvents = new Map<string, Record<string, unknown>>();
   const historyByRoom = new Map<string, SyncFixtureRoom['history']>();
+  const rangeByRoom = new Map<string, SyncFixtureRoom['range']>();
   const roomSummaryResponses = new Map<string, unknown>();
   const calls: FakeTransportCall[] = [];
   let threepids: unknown = [];
@@ -779,8 +794,8 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     calls.push({
       method,
       path,
-      ...(query !== undefined ? { query } : {}),
-      ...(body !== undefined ? { body } : {}),
+      ...(query !== undefined ? { query: structuredClone(query) } : {}),
+      ...(body !== undefined ? { body: structuredClone(body) } : {}),
     });
     failMatchingOperation(path);
     if (method === 'PUT' && /^\/profile\/[^/]+\/displayname$/.test(path)) {
@@ -843,6 +858,10 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     }
     if (path.includes('/receipt/')) return {};
     if (path.includes('/typing/')) return {};
+    if (path.includes('/redact/')) {
+      const txnId = path.split('/').pop() ?? '';
+      return { event_id: `$redacted-${txnId}` };
+    }
     if (path.includes('/send/')) {
       const roomId = decodeURIComponent(path.split('/rooms/')[1]?.split('/')[0] ?? '');
       const attempts = (sendAttempts.get(roomId) ?? 0) + 1;
@@ -914,16 +933,28 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
         : DEFAULT_ROOM_SUMMARY_RESPONSE;
     }
     if (path === '/thirdparty/protocols') return thirdPartyProtocolsResponse;
+    if (path.endsWith('/timestamp_to_event')) {
+      const roomId = decodeURIComponent(path.split('/rooms/')[1]?.split('/')[0] ?? '');
+      const range = rangeByRoom.get(roomId);
+      if (!range) {
+        throw new MatrixError({ errcode: 'M_NOT_FOUND', error: 'Range not found' }, 404);
+      }
+      if (query?.ts !== String(range.timestamp) || query.dir !== 'f') {
+        throw new MatrixError({ errcode: 'M_INVALID_PARAM', error: 'Invalid range anchor' }, 400);
+      }
+      return { event_id: range.eventId, origin_server_ts: range.timestamp };
+    }
     if (path.includes('/context/')) {
+      const roomId = decodeURIComponent(path.split('/rooms/')[1]?.split('/')[0] ?? '');
       const eventId = decodeURIComponent(path.split('/context/')[1]?.split('/')[0] ?? '');
       const raw = knownEvents.get(eventId);
       if (!raw) {
-        const error = new Error('Event not found') as Error & { httpStatus: number };
-        error.httpStatus = 404;
-        throw error;
+        throw new MatrixError({ errcode: 'M_NOT_FOUND', error: 'Event not found' }, 404);
       }
+      const range = rangeByRoom.get(roomId);
+      const start = range?.eventId === eventId ? range.startToken : 'ctx-start';
       return {
-        start: 'ctx-start',
+        ...(start !== undefined ? { start } : {}),
         end: 'ctx-end',
         event: raw,
         events_before: [],
@@ -933,6 +964,26 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     }
     if (path.endsWith('/messages')) {
       const roomId = decodeURIComponent(path.split('/rooms/')[1]?.split('/')[0] ?? '');
+      if (query?.dir === 'f') {
+        const range = rangeByRoom.get(roomId);
+        const from = typeof query.from === 'string' ? query.from : undefined;
+        const page = range?.pages.find((candidate) => candidate.from === from);
+        if (!range || !page) {
+          throw new MatrixError({ errcode: 'M_NOT_FOUND', error: 'Range page not found' }, 404);
+        }
+        const events = page.messages.map((message) => messageEvent(roomId, message));
+        events.forEach((event) => {
+          const eventId = event.getId();
+          if (eventId) knownEvents.set(eventId, event.event);
+        });
+        return {
+          start: from,
+          ...(page.nextToken !== undefined && page.nextToken.length > 0
+            ? { end: page.nextToken }
+            : {}),
+          chunk: events.map((event) => event.event),
+        };
+      }
       const history = historyByRoom.get(roomId);
       if (!history) throw new Error(`No fake history for ${roomId}`);
       return {
@@ -1230,6 +1281,36 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
       ) {
         decryptKnownEvent(message.eventId).catch(() => undefined);
       }
+    });
+    if (item.range) {
+      rangeByRoom.set(item.roomId, item.range);
+      if (!knownEvents.has(item.range.eventId)) {
+        knownEvents.set(
+          item.range.eventId,
+          new MatrixEvent({
+            type: 'm.room.message',
+            sender: TEST_USER_ID,
+            room_id: item.roomId,
+            event_id: item.range.eventId,
+            origin_server_ts: item.range.timestamp,
+            content: {},
+          }).event
+        );
+      }
+      item.range.pages.forEach((page) => {
+        page.messages.forEach((message) => {
+          knownEvents.set(message.eventId, messageEvent(item.roomId, message).event);
+        });
+      });
+    }
+    (item.receipts ?? []).forEach((receipt) => {
+      room.addReceiptToStructure(
+        receipt.eventId,
+        ReceiptType.Read,
+        receipt.userId,
+        { ts: 1 },
+        false
+      );
     });
     if (item.typing?.length) {
       const typingEvent = new MatrixEvent({
