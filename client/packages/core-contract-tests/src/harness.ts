@@ -3,6 +3,7 @@ import type {
   HarrierCore,
   JsonObject,
   UIAChallengeView,
+  UIAAuthDict,
 } from '@harrier/core';
 
 export type SyncFixtureMessage = {
@@ -159,6 +160,11 @@ export type ContractTransportCall = {
   readonly body?: unknown;
 };
 
+export type CapturedUIARequest = {
+  readonly request: unknown;
+  readonly auth: UIAAuthDict | null;
+};
+
 export type CoreContractHarnessOptions = {
   readonly crypto?: boolean;
 };
@@ -170,6 +176,8 @@ export type CoreContractHarness = {
   failNextOperation(operation: string, failure: ContractOperationFailure): void;
   queueUIAChallenges(challenges: readonly UIAChallengeView[]): void;
   omitNextRecoveryKeyEncoding(): void;
+  recoveryKeyInputs(): readonly (string | undefined)[];
+  uiaRequests(): readonly CapturedUIARequest[];
   operationLog(): readonly string[];
   setRoomSummaryResponse(roomIdOrAlias: string, response: unknown): void;
   setThirdPartyProtocolsResponse(response: unknown): void;

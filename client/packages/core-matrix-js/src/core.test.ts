@@ -1168,9 +1168,9 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   });
 
   it('caches a decoded recovery key in the same store read by SDK callbacks', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const driver = createSyncDriver({ secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     driver.client.store.storeAccountDataEvents([
       new MatrixEvent({
         type: 'm.secret_storage.key.secret-key',
@@ -1198,10 +1198,10 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   });
 
   it('clears secrets after explicit logout even when server logout fails', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
     const clearSpy = vi.spyOn(store, 'clear');
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     await store.set('session-key', new Uint8Array([1, 2, 3]));
     driver.client.logout = async () => {
       throw new Error('server logout failed');
@@ -1218,10 +1218,10 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   });
 
   it('runs secret cleanup in finally when SDK store cleanup rejects', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
     const clearSpy = vi.spyOn(store, 'clear');
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     await store.set('session-key', new Uint8Array([1, 2, 3]));
     driver.client.clearStores = async () => {
       throw new Error('clear stores failed');
@@ -1237,10 +1237,10 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   });
 
   it('clears secret memory synchronously on server logout', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
     const clearSpy = vi.spyOn(store, 'clear');
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     await store.set('session-key', new Uint8Array([1, 2, 3]));
     try {
       driver.client.emit(
@@ -1259,10 +1259,10 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   it.each(['stop', 'clearCache'] as const)(
     'does not clear secret keys on %s',
     async (lifecycle) => {
-      const driver = createSyncDriver();
       const store = createMemorySecretStorageKeyStore();
+      const driver = createSyncDriver({ secretStorageKeys: store });
       const clearSpy = vi.spyOn(store, 'clear');
-      const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+      const core = createMatrixJsCore(driver.client);
       await store.set('session-key', new Uint8Array([1, 2, 3]));
       try {
         if (lifecycle === 'stop') await core.auth.stop();
@@ -1277,9 +1277,9 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   );
 
   it('does not cache a recovery key decode that completes after logout', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const driver = createSyncDriver({ secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     driver.client.store.storeAccountDataEvents([
       new MatrixEvent({
         type: 'm.secret_storage.key.secret-key',
@@ -1306,9 +1306,9 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   });
 
   it('does not cache a recovery key decode that completes after setup reset', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const driver = createSyncDriver({ secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     driver.client.store.storeAccountDataEvents([
       new MatrixEvent({
         type: 'm.secret_storage.key.secret-key',
@@ -1339,9 +1339,9 @@ describe('matrix-js crypto commands and secret-storage lifecycle', () => {
   });
 
   it('does not copy recovery passphrases into normalized errors or snapshots', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const driver = createSyncDriver({ secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     const passphrase = 'private recovery passphrase';
     driver.client.store.storeAccountDataEvents([
       new MatrixEvent({

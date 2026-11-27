@@ -143,6 +143,23 @@ export const verificationSetupCases = [
         expect(log.filter((entry) => entry === 'crypto.bootstrapCrossSigning')).toHaveLength(1);
         expect(log.filter((entry) => entry === 'crypto.uia.request')).toHaveLength(3);
         expect(log.filter((entry) => entry === 'crypto.backup.reset')).toHaveLength(1);
+        const requests = harness.uiaRequests();
+        expect(requests).toHaveLength(3);
+        expect(requests[0].auth).toBeNull();
+        expect(requests[1].auth).toEqual({
+          type: 'm.login.password',
+          identifier: { type: 'm.id.user', user: '@tester:example.org' },
+          password: PASSWORD,
+          session: 'first',
+        });
+        expect(requests[2].auth).toEqual({
+          type: 'm.login.password',
+          identifier: { type: 'm.id.user', user: '@tester:example.org' },
+          password: PASSWORD,
+          session: 'second',
+        });
+        expect(requests[0].request).toBe(requests[1].request);
+        expect(requests[1].request).toBe(requests[2].request);
         expect(log.join('\n')).not.toContain(PASSWORD);
         expect(log.join('\n')).not.toContain(RECOVERY_KEY);
         expect(log.join('\n')).not.toContain(PRIVATE_KEY_TEXT);
@@ -175,6 +192,7 @@ export const verificationSetupCases = [
           phase: 'complete',
           recoveryKey: RECOVERY_KEY,
         });
+        expect(harness.uiaRequests().map((request) => request.auth)).toEqual([null, { session }]);
       } finally {
         await harness.dispose(core);
       }

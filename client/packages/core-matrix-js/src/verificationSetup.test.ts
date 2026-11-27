@@ -1,9 +1,11 @@
 import { HttpApiEvent, MatrixError } from 'matrix-js-sdk';
+import type { AuthDict } from 'matrix-js-sdk/lib/interactive-auth';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CoreError,
   type CoreResult,
   type UIAChallengeView,
+  type UIAAuthDict,
   type VerificationSetupOperationView,
 } from '@harrier/core';
 import { createMatrixJsCore } from './core';
@@ -13,12 +15,43 @@ import {
   createSecretStorageCryptoCallbackBinding,
   type SecretStorageKeyStore,
 } from './secretStorageKeys';
-import { createSyncDriver, type SyncDriver } from './testing/driver';
+import {
+  createSyncDriver,
+  TEST_PRIVATE_KEY_TEXT,
+  TEST_RECOVERY_KEY,
+  type SyncDriver,
+} from './testing/driver';
 
 const challenge: UIAChallengeView = {
   session: 'uia-session',
   completed: [],
   flows: [{ stages: ['m.login.password'] }],
+};
+const PASSPHRASE = 'setup-passphrase-secret-sentinel';
+const PASSWORD = 'uia-password-secret-sentinel';
+
+const unsafeMatrixError = (httpStatus: number, proxy = false): MatrixError => {
+  const error = new MatrixError({ errcode: 'M_INVALID_PARAM', error: 'Unsafe data' }, httpStatus);
+  const data: Record<string, unknown> = proxy
+    ? new Proxy(
+        {},
+        {
+          getPrototypeOf() {
+            throw new Error('throwing proxy prototype');
+          },
+        }
+      )
+    : {};
+  if (!proxy) {
+    Object.defineProperty(data, 'explosive', {
+      enumerable: true,
+      get() {
+        throw new Error('throwing data getter');
+      },
+    });
+  }
+  Object.defineProperty(error, 'data', { value: data, enumerable: true, configurable: true });
+  return error;
 };
 
 const unwrap = <T>(result: CoreResult<T>): T => {
@@ -43,10 +76,10 @@ const expectNotFound = (result: CoreResult<unknown>) => {
 
 describe('verification setup lifecycle cleanup', () => {
   it('stop cancels UIA without clearing keys or resetting backup', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
     const clearSpy = vi.spyOn(store, 'clear');
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     try {
       const operation = await beginUIA(core, driver);
       await store.set('kept', new Uint8Array([1, 2, 3]));
@@ -132,10 +165,10 @@ describe('verification setup lifecycle cleanup', () => {
   });
 
   it('clearCache cancels UIA without clearing the secret store', async () => {
-    const driver = createSyncDriver();
     const store = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
     const clearSpy = vi.spyOn(store, 'clear');
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     try {
       const operation = await beginUIA(core, driver);
       await store.set('kept', new Uint8Array([10]));
@@ -268,11 +301,254 @@ describe('verification setup lifecycle cleanup', () => {
     }
   });
 
-  it('a post-clear failure leaves partial setup without a second bootstrap or rollback', async () => {
+  it('rejects cyclic UIA auth before the request and frees the setup slot', async () => {
     const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    try {
+      const operation = await beginUIA(core, driver);
+      driver.failNextOperation('crypto.setup.auth', {
+        httpStatus: 400,
+        errcode: 'M_INVALID_PARAM',
+        error: 'Forced UIA failure',
+      });
+      const auth: Record<string, unknown> = {
+        type: 'm.login.password',
+        password: PASSWORD,
+      };
+      auth.self = auth;
+
+      const result = await core.crypto.submitSetupAuth(operation.id, auth as UIAAuthDict);
+
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'invalid-request', retryable: false },
+      });
+      expect(result).not.toHaveProperty('value');
+      expect(JSON.stringify(result)).not.toContain(PASSWORD);
+      expect(driver.uiaRequestCount).toBe(1);
+      driver.clearOperationFailures();
+      expectNotFound(await core.crypto.submitSetupAuth(operation.id, {}));
+      expect(unwrap(await core.crypto.setupVerification({ mode: 'enable' }))).toMatchObject({
+        phase: 'complete',
+      });
+    } finally {
+      driver.clearOperationFailures();
+      await core.auth.stop();
+    }
+  }, 1_000);
+  it('rejects stateful auth getters without stranding the setup slot', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    try {
+      const operation = await beginUIA(core, driver);
+      let reads = 0;
+      const auth = {
+        type: 'm.login.password',
+        get password() {
+          reads += 1;
+          if (reads > 1) throw new Error('stateful auth getter');
+          return PASSWORD;
+        },
+      };
+
+      const result = await core.crypto.submitSetupAuth(operation.id, auth);
+
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'invalid-request', retryable: false },
+      });
+      expect(driver.uiaRequestCount).toBe(1);
+      expectNotFound(await core.crypto.submitSetupAuth(operation.id, {}));
+      expect(unwrap(await core.crypto.setupVerification({ mode: 'enable' }))).toMatchObject({
+        phase: 'complete',
+      });
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('settles setup when a real MatrixError has throwing data', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const crypto = driver.client.getCrypto();
+    if (!crypto) throw new Error('Expected fake crypto');
+    const originalCreate = crypto.createRecoveryKeyFromPassphrase.bind(crypto);
+    crypto.createRecoveryKeyFromPassphrase = async () => {
+      throw unsafeMatrixError(400);
+    };
+    try {
+      const result = await core.crypto.setupVerification({ mode: 'enable' });
+      expect(result.ok).toBe(false);
+      expect(result).not.toHaveProperty('value');
+      if (!result.ok) {
+        expect(result.error.code).toBe('unknown');
+        expect(result.error.data).toBeUndefined();
+        expect(result.error).not.toHaveProperty('cause');
+      }
+      crypto.createRecoveryKeyFromPassphrase = originalCreate;
+      expect(unwrap(await core.crypto.setupVerification({ mode: 'enable' }))).toMatchObject({
+        phase: 'complete',
+      });
+    } finally {
+      crypto.createRecoveryKeyFromPassphrase = originalCreate;
+      await core.auth.stop();
+    }
+  }, 1_000);
+  it('settles UIA submit when a real MatrixError has throwing challenge data', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const crypto = driver.client.getCrypto();
+    if (!crypto) throw new Error('Expected fake crypto');
+    const originalBootstrap = crypto.bootstrapCrossSigning.bind(crypto);
+    crypto.bootstrapCrossSigning = async (options) => {
+      const makeRequest = async (auth: AuthDict | null): Promise<void> => {
+        if (auth === null) throw new MatrixError(challenge, 401);
+        throw unsafeMatrixError(401, true);
+      };
+      await options.authUploadDeviceSigningKeys?.(makeRequest);
+    };
+    try {
+      const operation = unwrap(await core.crypto.setupVerification({ mode: 'enable' }));
+      if (operation.phase !== 'uia') throw new Error('Expected UIA');
+      const result = await core.crypto.submitSetupAuth(operation.id, {
+        type: 'm.login.password',
+        password: PASSWORD,
+      });
+      expect(result.ok).toBe(false);
+      expect(result).not.toHaveProperty('value');
+      if (!result.ok) {
+        expect(['unknown', 'unauthorized']).toContain(result.error.code);
+        expect(result.error.data).toBeUndefined();
+      }
+      crypto.bootstrapCrossSigning = originalBootstrap;
+      expectNotFound(await core.crypto.submitSetupAuth(operation.id, {}));
+      expect(unwrap(await core.crypto.setupVerification({ mode: 'enable' }))).toMatchObject({
+        phase: 'complete',
+      });
+    } finally {
+      crypto.bootstrapCrossSigning = originalBootstrap;
+      await core.auth.stop();
+    }
+  }, 1_000);
+  it('redacts submitted secrets from repeated UIA challenge views', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const repeatedSession = 'repeated session+/=&?';
+    const leakedChallenge: UIAChallengeView = {
+      session: repeatedSession,
+      error: `Rejected ${PASSWORD} ${PASSPHRASE} ${TEST_RECOVERY_KEY} ${TEST_PRIVATE_KEY_TEXT}`,
+      params: {
+        'm.login.password': {
+          echo: PASSWORD,
+          nested: [{ passphrase: PASSPHRASE, recovery: TEST_RECOVERY_KEY }],
+          private: TEST_PRIVATE_KEY_TEXT,
+        },
+      },
+    };
+    try {
+      driver.queueUIAChallenges([challenge, leakedChallenge]);
+      const operation = unwrap(
+        await core.crypto.setupVerification({ mode: 'enable', passphrase: PASSPHRASE })
+      );
+      if (operation.phase !== 'uia') throw new Error('Expected UIA');
+      const repeated = unwrap(
+        await core.crypto.submitSetupAuth(operation.id, {
+          type: 'm.login.password',
+          password: PASSWORD,
+          session: 'uia-session',
+        })
+      );
+      expect(repeated.phase).toBe('uia');
+      if (repeated.phase === 'uia') expect(repeated.challenge.session).toBe(repeatedSession);
+      const serialized = JSON.stringify(repeated);
+      [PASSWORD, PASSPHRASE, TEST_RECOVERY_KEY, TEST_PRIVATE_KEY_TEXT].forEach((secret) => {
+        expect(serialized).not.toContain(secret);
+      });
+      expect(
+        unwrap(await core.crypto.submitSetupAuth(operation.id, { session: repeatedSession }))
+      ).toMatchObject({
+        phase: 'complete',
+      });
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  const privateKeyBytes = Buffer.from(TEST_PRIVATE_KEY_TEXT, 'binary');
+  const standardBase64 = privateKeyBytes.toString('base64');
+  const privateKeyRepresentations = [
+    ['raw binary', TEST_PRIVATE_KEY_TEXT],
+    ['standard base64', standardBase64],
+    ['unpadded base64', standardBase64.replace(/=+$/, '')],
+    ['base64url', standardBase64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')],
+    ['padded base64url', standardBase64.replace(/\+/g, '-').replace(/\//g, '_')],
+    ['hex', privateKeyBytes.toString('hex')],
+    ['uppercase hex', privateKeyBytes.toString('hex').toUpperCase()],
+    ['URL-escaped base64', encodeURIComponent(standardBase64)],
+  ] as const;
+
+  it.each(privateKeyRepresentations)(
+    'redacts the raw private key %s representation from messages and nested data',
+    async (_name, representation) => {
+      const driver = createSyncDriver();
+      const core = createMatrixJsCore(driver.client);
+      try {
+        driver.failNextOperation('crypto.bootstrapCrossSigning', {
+          httpStatus: 400,
+          errcode: 'M_INVALID_PARAM',
+          error: `Failed ${representation}`,
+          data: { nested: [{ echo: representation }] },
+        });
+        const result = await core.crypto.setupVerification({ mode: 'enable' });
+        expect(result.ok).toBe(false);
+        const serialized = JSON.stringify(result);
+        expect(serialized).not.toContain(representation);
+        if (!result.ok) {
+          expect(result.error.data).toMatchObject({
+            nested: [{ echo: '[REDACTED]' }],
+            error: 'Failed [REDACTED]',
+          });
+        }
+      } finally {
+        await core.auth.stop();
+      }
+    }
+  );
+
+  it.each([undefined, '', '  spaced passphrase  '])(
+    'forwards the recovery passphrase unchanged: %j',
+    async (passphrase) => {
+      const driver = createSyncDriver();
+      const core = createMatrixJsCore(driver.client);
+      try {
+        expect((await core.crypto.setupVerification({ mode: 'enable', passphrase })).ok).toBe(true);
+        expect(driver.recoveryKeyInputs).toEqual([passphrase]);
+      } finally {
+        await core.auth.stop();
+      }
+    }
+  );
+
+  it('caches the fake generated key through the same adapter-owned store callback', async () => {
+    const store = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
+    try {
+      expect((await core.crypto.setupVerification({ mode: 'enable' })).ok).toBe(true);
+      expect(store.get('generated-key-1')).toEqual(
+        Uint8Array.from(TEST_PRIVATE_KEY_TEXT, (character) => character.charCodeAt(0))
+      );
+      expect(driver.operationLog.join('\n')).not.toContain(TEST_PRIVATE_KEY_TEXT);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('a post-clear failure leaves partial setup without a second bootstrap or rollback', async () => {
     const store: SecretStorageKeyStore = createMemorySecretStorageKeyStore();
+    const driver = createSyncDriver({ secretStorageKeys: store });
     const clearSpy = vi.spyOn(store, 'clear');
-    const core = createMatrixJsCore(driver.client, { secretStorageKeys: store });
+    const core = createMatrixJsCore(driver.client);
     try {
       driver.failNextOperation('crypto.backup.reset', {
         httpStatus: 500,

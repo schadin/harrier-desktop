@@ -1111,9 +1111,13 @@ const createDeferred = <T>(): Deferred<T> => {
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  try {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  } catch {
+    return false;
+  }
 };
 
 const UNSAFE_VIEW_DATA = Symbol('unsafe-view-data');
@@ -1175,48 +1179,44 @@ const toPlainErrorData = (value: unknown): unknown => {
 };
 
 const toUIAChallengeView = (data: unknown): UIAChallengeView | undefined => {
-  if (!isPlainObject(data)) return undefined;
-  const completed = Array.isArray(data.completed)
-    ? data.completed.filter((stage): stage is string => typeof stage === 'string')
-    : undefined;
-  const flows: UIAFlowView[] | undefined = Array.isArray(data.flows)
-    ? data.flows.flatMap((flow) => {
-        if (!isPlainObject(flow) || !Array.isArray(flow.stages)) return [];
-        const stages = flow.stages.filter((stage): stage is string => typeof stage === 'string');
-        return [{ stages }];
-      })
-    : undefined;
-  let params: UIAChallengeView['params'];
-  if (isPlainObject(data.params)) {
-    const plainParams: Record<string, Readonly<Record<string, unknown>>> = {};
-    Object.entries(data.params).forEach(([stage, value]) => {
-      const plain = toPlainViewData(value);
-      if (!isPlainObject(plain)) return;
-      Object.defineProperty(plainParams, stage, {
-        value: plain,
-        enumerable: true,
-        configurable: true,
-        writable: true,
+  try {
+    if (!isPlainObject(data)) return undefined;
+    const completed = Array.isArray(data.completed)
+      ? data.completed.filter((stage): stage is string => typeof stage === 'string')
+      : undefined;
+    const flows: UIAFlowView[] | undefined = Array.isArray(data.flows)
+      ? data.flows.flatMap((flow) => {
+          if (!isPlainObject(flow) || !Array.isArray(flow.stages)) return [];
+          const stages = flow.stages.filter((stage): stage is string => typeof stage === 'string');
+          return [{ stages }];
+        })
+      : undefined;
+    let params: UIAChallengeView['params'];
+    if (isPlainObject(data.params)) {
+      const plainParams: Record<string, Readonly<Record<string, unknown>>> = {};
+      Object.entries(data.params).forEach(([stage, value]) => {
+        const plain = toPlainViewData(value);
+        if (!isPlainObject(plain)) return;
+        Object.defineProperty(plainParams, stage, {
+          value: plain,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
       });
-    });
-    params = plainParams;
+      params = plainParams;
+    }
+    return {
+      ...(typeof data.session === 'string' ? { session: data.session } : {}),
+      ...(completed !== undefined ? { completed } : {}),
+      ...(flows !== undefined ? { flows } : {}),
+      ...(params !== undefined ? { params } : {}),
+      ...(typeof data.errcode === 'string' ? { errcode: data.errcode } : {}),
+      ...(typeof data.error === 'string' ? { error: data.error } : {}),
+    };
+  } catch {
+    return undefined;
   }
-  return {
-    ...(typeof data.session === 'string' ? { session: data.session } : {}),
-    ...(completed !== undefined ? { completed } : {}),
-    ...(flows !== undefined ? { flows } : {}),
-    ...(params !== undefined ? { params } : {}),
-    ...(typeof data.errcode === 'string' ? { errcode: data.errcode } : {}),
-    ...(typeof data.error === 'string' ? { error: data.error } : {}),
-  };
-};
-
-const uiaChallengeOf = (error: unknown): UIAChallengeView | undefined => {
-  if (typeof error !== 'object' || error === null) return undefined;
-  const record = error as Record<string, unknown>;
-  const httpStatus = record.httpStatus ?? record.status;
-  if (httpStatus !== 401) return undefined;
-  return toUIAChallengeView(record.data);
 };
 
 const redactSecretText = (value: string, secrets: readonly string[]): string =>
@@ -1250,61 +1250,153 @@ const redactSecretData = (
   );
 };
 
-const secretByteArraysToRedact = (inputs: readonly unknown[]): Uint8Array[] => {
-  const secrets: Uint8Array[] = [];
-  const collect = (value: unknown) => {
+const walkSecretValue = (
+  value: unknown,
+  visit: (value: unknown) => void,
+  seen = new WeakSet<object>()
+): void => {
+  try {
     if (value instanceof Uint8Array) {
-      secrets.push(value);
+      visit(value);
       return;
     }
     if (Array.isArray(value)) {
-      value.forEach(collect);
+      if (seen.has(value)) return;
+      seen.add(value);
+      value.forEach((item) => walkSecretValue(item, visit, seen));
+      seen.delete(value);
       return;
     }
-    if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect);
-  };
-  inputs.forEach(collect);
+    if (typeof value === 'object' && value !== null) {
+      if (seen.has(value)) return;
+      seen.add(value);
+      Object.values(value).forEach((item) => walkSecretValue(item, visit, seen));
+      seen.delete(value);
+      return;
+    }
+    visit(value);
+  } catch {
+    // Secret discovery is best-effort and must never break operation settlement.
+  }
+};
+
+const secretByteArraysToRedact = (inputs: readonly unknown[]): Uint8Array[] => {
+  const secrets: Uint8Array[] = [];
+  inputs.forEach((input) =>
+    walkSecretValue(input, (value) => {
+      if (value instanceof Uint8Array) secrets.push(value);
+    })
+  );
   return secrets;
+};
+
+const addSecretRepresentation = (secrets: Set<string>, value: string) => {
+  if (value.length === 0) return;
+  secrets.add(value);
+  try {
+    const escaped = JSON.stringify(value).slice(1, -1);
+    if (escaped.length > 0 && escaped !== value) secrets.add(escaped);
+  } catch {
+    // Exact text redaction still applies when JSON escaping is unavailable.
+  }
+  try {
+    const urlEncoded = encodeURIComponent(value);
+    if (urlEncoded.length > 0 && urlEncoded !== value) secrets.add(urlEncoded);
+  } catch {
+    // Exact text redaction still applies when URL escaping is unavailable.
+  }
+};
+
+const addPrivateKeyRepresentations = (secrets: Set<string>, bytes: Uint8Array) => {
+  let binary = '';
+  let hex = '';
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index] ?? 0;
+    binary += String.fromCharCode(byte);
+    hex += byte.toString(16).padStart(2, '0');
+  }
+  addSecretRepresentation(secrets, binary);
+  addSecretRepresentation(secrets, hex);
+  addSecretRepresentation(secrets, hex.toUpperCase());
+  try {
+    const base64 = btoa(binary);
+    const unpadded = base64.replace(/=+$/, '');
+    const base64url = unpadded.replace(/\+/g, '-').replace(/\//g, '_');
+    const paddedBase64url = base64.replace(/\+/g, '-').replace(/\//g, '_');
+    [base64, unpadded, base64url, paddedBase64url].forEach((value) =>
+      addSecretRepresentation(secrets, value)
+    );
+  } catch {
+    // Raw and hex representations still apply when base64 is unavailable.
+  }
 };
 
 const secretStringsToRedact = (inputs: readonly unknown[]): string[] => {
   const secrets = new Set<string>();
   const collect = (value: unknown) => {
     if (value instanceof Uint8Array) {
-      let binary = '';
-      for (let index = 0; index < value.length; index += 1) {
-        binary += String.fromCharCode(value[index] ?? 0);
-      }
-      if (binary.length > 0) secrets.add(binary);
-      try {
-        const encoded = btoa(binary);
-        if (encoded.length > 0) secrets.add(encoded);
-      } catch {
-        // Exact binary text redaction still applies when base64 is unavailable.
-      }
+      addPrivateKeyRepresentations(secrets, value);
       return;
     }
     if (typeof value === 'string') {
-      if (value.length > 0) {
-        secrets.add(value);
-        const escaped = JSON.stringify(value).slice(1, -1);
-        if (escaped.length > 0 && escaped !== value) secrets.add(escaped);
-      }
+      addSecretRepresentation(secrets, value);
       try {
-        collect(JSON.parse(value));
+        walkSecretValue(JSON.parse(value), collect);
       } catch {
         // Non-JSON secrets are still redacted by their exact value.
       }
-      return;
     }
-    if (Array.isArray(value)) {
-      value.forEach(collect);
-      return;
-    }
-    if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect);
   };
-  inputs.forEach(collect);
+  inputs.forEach((input) => walkSecretValue(input, collect));
   return [...secrets].sort((left, right) => right.length - left.length);
+};
+
+const isJsonAuthDict = (value: unknown): value is UIAAuthDict => {
+  const seen = new WeakSet<object>();
+  const visit = (item: unknown): boolean => {
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return true;
+    if (typeof item === 'number') return Number.isFinite(item);
+    if (typeof item !== 'object' || item === null || seen.has(item)) return false;
+    seen.add(item);
+    try {
+      if (Array.isArray(item)) return item.every(visit);
+      if (!isPlainObject(item)) return false;
+      return Object.values(item).every(visit);
+    } catch {
+      return false;
+    } finally {
+      seen.delete(item);
+    }
+  };
+  try {
+    return isPlainObject(value) && visit(value);
+  } catch {
+    return false;
+  }
+};
+
+const authSecretInputs = (auth: UIAAuthDict): unknown[] | undefined => {
+  const secrets: unknown[] = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (!isPlainObject(value)) {
+      secrets.push(value);
+      return;
+    }
+    Object.entries(value).forEach(([key, item]) => {
+      if (key === 'type' || key === 'session' || key === 'identifier') return;
+      visit(item);
+    });
+  };
+  try {
+    visit(auth);
+    return secrets;
+  } catch {
+    return undefined;
+  }
 };
 
 const normalizeSecretError = (error: unknown, secrets: readonly unknown[]): CoreError => {
@@ -1324,17 +1416,61 @@ const normalizeSecretError = (error: unknown, secrets: readonly unknown[]): Core
 };
 
 const normalizeSetupError = (error: unknown, secrets: readonly unknown[]): CoreError => {
-  const normalized = normalizeMatrixError(error);
-  const safeError = new CoreError(
-    normalized.code,
-    normalized.message,
-    normalized.retryable,
-    normalized.httpStatus,
-    normalized.errcode,
-    toPlainErrorData(normalized.data),
-    normalized.retryAfterMs
-  );
-  return normalizeSecretError(safeError, secrets);
+  try {
+    const normalized = normalizeMatrixError(error);
+    const safeError = new CoreError(
+      normalized.code,
+      normalized.message,
+      normalized.retryable,
+      normalized.httpStatus,
+      normalized.errcode,
+      toPlainErrorData(normalized.data),
+      normalized.retryAfterMs
+    );
+    return normalizeSecretError(safeError, secrets);
+  } catch {
+    return new CoreError('unknown', 'Verification setup failed', false);
+  }
+};
+
+const redactUIAChallenge = (
+  challenge: UIAChallengeView,
+  secrets: readonly unknown[]
+): UIAChallengeView => {
+  const presentSecrets = secretStringsToRedact(secrets);
+  if (presentSecrets.length === 0) return challenge;
+  const binarySecrets = secretByteArraysToRedact(secrets);
+  return {
+    ...challenge,
+    ...(challenge.error !== undefined
+      ? { error: redactSecretText(challenge.error, presentSecrets) }
+      : {}),
+    ...(challenge.params !== undefined
+      ? {
+          params: redactSecretData(
+            challenge.params,
+            presentSecrets,
+            binarySecrets
+          ) as UIAChallengeView['params'],
+        }
+      : {}),
+  };
+};
+
+const uiaChallengeOf = (
+  error: unknown,
+  secrets: readonly unknown[] = []
+): UIAChallengeView | undefined => {
+  try {
+    if (typeof error !== 'object' || error === null) return undefined;
+    const record = error as Record<string, unknown>;
+    const httpStatus = record.httpStatus ?? record.status;
+    if (httpStatus !== 401) return undefined;
+    const challenge = toUIAChallengeView(record.data);
+    return challenge ? redactUIAChallenge(challenge, secrets) : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 const normalizeRoomKeyExportError = (error: unknown): CoreError => {
@@ -2703,8 +2839,17 @@ export function createMatrixJsCore(
     }
   };
 
-  const failSetupOperation = (operation: SetupOperation, error: unknown) => {
-    const normalized = normalizeSetupError(error, operation.secretInputs);
+  const failSetupOperation = (
+    operation: SetupOperation,
+    error: unknown,
+    additionalSecrets: readonly unknown[] = []
+  ) => {
+    let normalized: CoreError;
+    try {
+      normalized = normalizeSetupError(error, [...operation.secretInputs, ...additionalSecrets]);
+    } catch {
+      normalized = new CoreError('unknown', 'Verification setup failed', false);
+    }
     settleSetupOperation(operation, { ok: false, error: normalized }, true);
   };
 
@@ -2770,7 +2915,7 @@ export function createMatrixJsCore(
             })
             .catch((error: unknown) => {
               if (!isCurrentSetup(operation)) return;
-              const challenge = uiaChallengeOf(error);
+              const challenge = uiaChallengeOf(error, operation.secretInputs);
               if (challenge) {
                 Object.assign(operation, { phase: 'uia', challenge });
                 operation.initial.resolve({
@@ -2779,9 +2924,7 @@ export function createMatrixJsCore(
                 });
                 return;
               }
-              const normalized = normalizeSetupError(error, operation.secretInputs);
-              operation.callback.reject(normalized);
-              settleSetupOperation(operation, { ok: false, error: normalized }, true);
+              failSetupOperation(operation, error);
             });
           return operation.callback.promise;
         },
@@ -2856,9 +2999,19 @@ export function createMatrixJsCore(
     if (operation.phase !== 'uia' || !makeRequest || operation.pendingSubmit) {
       return Promise.resolve(setupConflict());
     }
+    const authSecrets = isJsonAuthDict(auth) ? authSecretInputs(auth) : undefined;
+    if (!authSecrets) {
+      const error = new CoreError(
+        'invalid-request',
+        'Invalid verification authentication data',
+        false
+      );
+      failSetupOperation(operation, error);
+      return Promise.resolve({ ok: false, error });
+    }
     const pending = createDeferred<CoreResult<VerificationSetupOperationView>>();
     Object.assign(operation, { pendingSubmit: pending, phase: 'submitting' });
-    const secrets = [...operation.secretInputs, auth];
+    const secrets = [...operation.secretInputs, ...authSecrets];
     const submit = async () => {
       try {
         await makeRequest(auth as AuthDict);
@@ -2867,7 +3020,7 @@ export function createMatrixJsCore(
         await operation.completion.promise;
       } catch (error) {
         if (!isCurrentSetup(operation)) return;
-        const challenge = uiaChallengeOf(error);
+        const challenge = uiaChallengeOf(error, secrets);
         if (challenge) {
           Object.assign(operation, {
             phase: 'uia',
@@ -2877,9 +3030,7 @@ export function createMatrixJsCore(
           pending.resolve({ ok: true, value: { id: operation.id, phase: 'uia', challenge } });
           return;
         }
-        const normalized = normalizeSetupError(error, secrets);
-        operation.callback.reject(normalized);
-        settleSetupOperation(operation, { ok: false, error: normalized }, true);
+        failSetupOperation(operation, error, secrets);
       }
     };
     submit().catch(() => undefined);

@@ -21,10 +21,7 @@ import {
   type CoreContractHarness,
 } from '@harrier/core-contract-tests';
 import { createMatrixJsCore } from '../core';
-import {
-  associateMatrixJsClientSecretStorage,
-  createMemorySecretStorageKeyStore,
-} from '../secretStorageKeys';
+import { createMemorySecretStorageKeyStore } from '../secretStorageKeys';
 import { createSyncDriver, type SyncDriver } from './driver';
 
 let driver: SyncDriver | undefined;
@@ -32,14 +29,13 @@ let driver: SyncDriver | undefined;
 const matrixJsHarness: CoreContractHarness = {
   name: 'matrix-js',
   async create(options) {
-    driver = createSyncDriver(options);
     const store = createMemorySecretStorageKeyStore();
     const clear = store.clear.bind(store);
     store.clear = async () => {
       driver?.recordOperation('secretStorage.clear');
       await clear();
     };
-    associateMatrixJsClientSecretStorage(driver.client, store, () => undefined);
+    driver = createSyncDriver({ ...options, secretStorageKeys: store });
     return createMatrixJsCore(driver.client);
   },
   async applySyncFixture(fixture) {
@@ -57,6 +53,14 @@ const matrixJsHarness: CoreContractHarness = {
   omitNextRecoveryKeyEncoding() {
     if (!driver) throw new Error('create() must run before omitNextRecoveryKeyEncoding()');
     driver.omitNextRecoveryKeyEncoding();
+  },
+  recoveryKeyInputs() {
+    if (!driver) throw new Error('create() must run before recoveryKeyInputs()');
+    return driver.recoveryKeyInputs;
+  },
+  uiaRequests() {
+    if (!driver) throw new Error('create() must run before uiaRequests()');
+    return driver.uiaRequests;
   },
   operationLog() {
     if (!driver) throw new Error('create() must run before operationLog()');

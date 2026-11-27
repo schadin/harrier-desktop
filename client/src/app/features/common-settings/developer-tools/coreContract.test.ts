@@ -49,12 +49,14 @@ describe('core contract boundary', () => {
 
   it('delegates resumable verification setup to adapter-owned core commands', () => {
     const setup = readTarget('src/app/components/DeviceVerificationSetup.tsx');
+    const coordinator = readTarget('src/app/components/setupVerificationController.ts');
     expect(setup).toContain('useCore()');
-    expect(setup).toContain('core.crypto.setupVerification({ mode, passphrase })');
-    expect(setup).toMatch(/core\.crypto\.submitSetupAuth\([^,]+, authDict\)/);
-    expect(setup).toMatch(/core\.crypto\.cancelSetup\([^)]+\.id\)/);
+    expect(setup).toContain('createSetupVerificationController');
     expect(setup).toContain('VerificationSetupOperationView');
-    expect(setup).not.toMatch(
+    expect(coordinator).toContain('core.crypto.setupVerification(input)');
+    expect(coordinator).toContain('core.crypto.submitSetupAuth(operationId, auth)');
+    expect(coordinator).toContain('core.crypto.cancelSetup(');
+    expect(`${setup}\n${coordinator}`).not.toMatch(
       /getCrypto|createRecoveryKeyFromPassphrase|bootstrapSecretStorage|bootstrapCrossSigning|resetKeyBackup|clearSecretStorageKeys|makeUIAAction|isUIAError|UIAuthCallback|useMatrixClient/
     );
     expect(

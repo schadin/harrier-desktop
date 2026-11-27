@@ -26,6 +26,7 @@ import {
   type BootstrapCrossSigningOpts,
   type CreateSecretStorageOpts,
   type CryptoApi,
+  type CryptoCallbacks,
   type GeneratedSecretStorageKey,
   type VerificationRequest,
   DecryptionFailureCode,
@@ -38,6 +39,13 @@ import type {
   DecryptionFailureCode as CoreDecryptionFailureCode,
   UIAChallengeView,
 } from '@harrier/core';
+import type { AuthDict } from 'matrix-js-sdk/lib/interactive-auth';
+import {
+  associateMatrixJsClientSecretStorage,
+  createMemorySecretStorageKeyStore,
+  createSecretStorageCryptoCallbackBinding,
+  type SecretStorageKeyStore,
+} from '../secretStorageKeys';
 
 export const TEST_USER_ID = '@tester:example.org';
 export const TEST_RECOVERY_KEY = 'recovery-key-secret-sentinel';
@@ -201,8 +209,14 @@ export type FakeTransportCall = {
   readonly body?: unknown;
 };
 
+export type FakeUIARequest = {
+  readonly request: (auth: AuthDict | null) => Promise<void>;
+  readonly auth: AuthDict | null;
+};
+
 export type SyncDriverOptions = {
   readonly crypto?: boolean;
+  readonly secretStorageKeys?: SecretStorageKeyStore;
 };
 
 export type SyncDriver = {
@@ -210,10 +224,14 @@ export type SyncDriver = {
   readonly cryptoCalls: readonly string[];
   readonly operationLog: readonly string[];
   readonly importedKeysJson: string | undefined;
+  readonly secretStorageKeys: SecretStorageKeyStore;
+  readonly recoveryKeyInputs: readonly (string | undefined)[];
+  readonly uiaRequests: readonly FakeUIARequest[];
   readonly uiaRequestCount: number;
   readonly pendingUIARequests: number;
   applyFixture(fixture: SyncFixture): Promise<void>;
   failNextOperation(operation: string, failure: SyncOperationFailure): void;
+  clearOperationFailures(): void;
   recordOperation(operation: string): void;
   queueUIAChallenges(challenges: readonly UIAChallengeView[]): void;
   omitNextRecoveryKeyEncoding(): void;
@@ -457,6 +475,7 @@ type FakeCryptoState = {
   omitRecoveryKeyEncoding: boolean;
   uiaRequestCount: number;
   pendingUIARequests: number;
+  generatedKeyCount: number;
   deferredUIARequest: Promise<void> | undefined;
   releaseDeferredUIARequest: (() => void) | undefined;
 };
@@ -466,7 +485,10 @@ type FakeClearEvent = { readonly type: string; readonly content: Record<string, 
 const createFakeCrypto = (
   state: FakeCryptoState,
   cryptoCalls: string[],
-  failOperation: (operation: string) => void
+  failOperation: (operation: string) => void,
+  recoveryKeyInputs: (string | undefined)[],
+  uiaRequests: FakeUIARequest[],
+  cacheSecretStorageKey: NonNullable<CryptoCallbacks['cacheSecretStorageKey']>
 ) => {
   const clearEvents = new Map<string, FakeClearEvent>();
   const failureQueues = new Map<string, DecryptionFailureCode[]>();
@@ -518,9 +540,12 @@ const createFakeCrypto = (
       });
       return { total: 1, successes: 1, failures: 0 };
     },
-    createRecoveryKeyFromPassphrase: async (): Promise<GeneratedSecretStorageKey> => {
+    createRecoveryKeyFromPassphrase: async (
+      passphrase?: string
+    ): Promise<GeneratedSecretStorageKey> => {
       cryptoCalls.push('crypto.createRecoveryKey');
       failOperation('crypto.createRecoveryKey');
+      recoveryKeyInputs.push(passphrase);
       const privateKey = Uint8Array.from(
         Array.from(TEST_PRIVATE_KEY_TEXT, (character) => character.charCodeAt(0))
       );
@@ -534,13 +559,23 @@ const createFakeCrypto = (
     bootstrapSecretStorage: async (options: CreateSecretStorageOpts) => {
       cryptoCalls.push('crypto.bootstrapSecretStorage');
       failOperation('crypto.bootstrapSecretStorage');
-      await options.createSecretStorageKey?.();
+      const generated = await options.createSecretStorageKey?.();
+      if (generated) {
+        const keyCount = state.generatedKeyCount + 1;
+        Object.assign(state, { generatedKeyCount: keyCount });
+        cacheSecretStorageKey(
+          `generated-key-${keyCount}`,
+          (generated.keyInfo ?? {}) as never,
+          generated.privateKey
+        );
+      }
     },
     bootstrapCrossSigning: async (options: BootstrapCrossSigningOpts) => {
       cryptoCalls.push('crypto.bootstrapCrossSigning');
       failOperation('crypto.bootstrapCrossSigning');
       if (!options.authUploadDeviceSigningKeys) return;
-      const makeRequest = async (): Promise<void> => {
+      const makeRequest = async (auth: AuthDict | null): Promise<void> => {
+        uiaRequests.push({ request: makeRequest, auth });
         Object.assign(state, {
           uiaRequestCount: state.uiaRequestCount + 1,
           pendingUIARequests: state.pendingUIARequests + 1,
@@ -603,6 +638,11 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     accessToken: 'test-token',
     timelineSupport: true,
   });
+  const secretStorageKeys = options.secretStorageKeys ?? createMemorySecretStorageKeyStore();
+  const secretStorageCallbacks = createSecretStorageCryptoCallbackBinding(secretStorageKeys);
+  associateMatrixJsClientSecretStorage(client, secretStorageKeys, secretStorageCallbacks.revoke);
+  const recoveryKeyInputs: (string | undefined)[] = [];
+  const uiaRequests: FakeUIARequest[] = [];
   const operationFailures: Array<{ operation: string; failure: SyncOperationFailure }> = [];
   const takeOperationFailure = (
     matches: (operation: string) => boolean
@@ -642,10 +682,18 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     omitRecoveryKeyEncoding: false,
     uiaRequestCount: 0,
     pendingUIARequests: 0,
+    generatedKeyCount: 0,
     deferredUIARequest: undefined,
     releaseDeferredUIARequest: undefined,
   };
-  const fakeCrypto = createFakeCrypto(cryptoState, cryptoCalls, failNamedOperation);
+  const fakeCrypto = createFakeCrypto(
+    cryptoState,
+    cryptoCalls,
+    failNamedOperation,
+    recoveryKeyInputs,
+    uiaRequests,
+    secretStorageCallbacks.callbacks.cacheSecretStorageKey
+  );
   const crypto = options.crypto === false ? undefined : fakeCrypto.crypto;
   // The SDK applies threadSupport in startClient; fixtures need the same mode before sync starts.
   (client as unknown as { clientOpts: { threadSupport: boolean } }).clientOpts = {
@@ -1247,6 +1295,7 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
 
   return {
     client,
+    secretStorageKeys,
     get cryptoCalls() {
       return [...cryptoCalls];
     },
@@ -1256,6 +1305,12 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     get importedKeysJson() {
       return cryptoState.importedKeysJson;
     },
+    get recoveryKeyInputs() {
+      return [...recoveryKeyInputs];
+    },
+    get uiaRequests() {
+      return [...uiaRequests];
+    },
     get uiaRequestCount() {
       return cryptoState.uiaRequestCount;
     },
@@ -1264,6 +1319,9 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     },
     failNextOperation(operation, failure) {
       operationFailures.push({ operation, failure });
+    },
+    clearOperationFailures() {
+      operationFailures.length = 0;
     },
     recordOperation(operation) {
       cryptoCalls.push(operation);

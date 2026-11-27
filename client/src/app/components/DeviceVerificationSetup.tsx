@@ -1,12 +1,5 @@
-import React, {
-  FormEventHandler,
-  forwardRef,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import type { CoreError, UIAAuthDict, VerificationSetupOperationView } from '@harrier/core';
+import React, { FormEventHandler, forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import type { CoreError, VerificationSetupOperationView } from '@harrier/core';
 import {
   Dialog,
   Header,
@@ -25,8 +18,8 @@ import FileSaver from 'file-saver';
 import { PasswordInput } from './password-input';
 import { ContainerColor } from '../styles/ContainerColor.css';
 import { copyToClipboard } from '../utils/dom';
-import { unwrapCoreResult } from '../utils/coreRoomActions';
 import { ActionUIA, ActionUIAFlowsLoader } from './ActionUIA';
+import { createSetupVerificationController } from './setupVerificationController';
 import { useCore } from '../hooks/useCore';
 import { useAlive } from '../hooks/useAlive';
 import { UseStateProvider } from './UseStateProvider';
@@ -42,70 +35,23 @@ function SetupVerification({ mode, onComplete, onCancel }: SetupVerificationProp
   const [operation, setOperation] = useState<VerificationSetupOperationView>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<CoreError>();
-  const operationRef = useRef<VerificationSetupOperationView>();
-  const pendingSetupRef = useRef<Promise<VerificationSetupOperationView>>();
-  const generationRef = useRef(0);
-
-  const applyOperation = useCallback(
-    (generation: number, next: VerificationSetupOperationView) => {
-      if (!alive() || generation !== generationRef.current) {
-        if (next.phase === 'uia') {
-          core.crypto.cancelSetup(next.id).catch(() => undefined);
-        }
-        return;
-      }
-      operationRef.current = next;
-      setOperation(next);
-      if (next.phase === 'complete') onComplete(next.recoveryKey);
-    },
-    [alive, core, onComplete]
+  const callbacksRef = useRef({ onComplete, onCancel });
+  callbacksRef.current = { onComplete, onCancel };
+  const controller = useMemo(
+    () =>
+      createSetupVerificationController({
+        core,
+        isAlive: alive,
+        onOperation: setOperation,
+        onLoading: setLoading,
+        onError: setError,
+        onComplete: (recoveryKey) => callbacksRef.current.onComplete(recoveryKey),
+        onCancel: () => callbacksRef.current.onCancel(),
+      }),
+    [alive, core]
   );
 
-  useEffect(
-    () => () => {
-      generationRef.current += 1;
-      const { current } = operationRef;
-      if (current?.phase === 'uia') {
-        core.crypto.cancelSetup(current.id).catch(() => undefined);
-      }
-    },
-    [core]
-  );
-
-  const handleAction = useCallback(
-    async (authDict: UIAAuthDict) => {
-      const { current } = operationRef;
-      if (!current || current.phase !== 'uia' || loading) return;
-      const generation = generationRef.current;
-      setLoading(true);
-      setError(undefined);
-      try {
-        const next = await unwrapCoreResult(core.crypto.submitSetupAuth(current.id, authDict));
-        applyOperation(generation, next);
-      } catch (submitError) {
-        if (alive() && generation === generationRef.current) {
-          setError(submitError as CoreError);
-        }
-      } finally {
-        if (alive() && generation === generationRef.current) setLoading(false);
-      }
-    },
-    [alive, applyOperation, core, loading]
-  );
-
-  const handleCancel = useCallback(async () => {
-    generationRef.current += 1;
-    const { current } = operationRef;
-    operationRef.current = undefined;
-    pendingSetupRef.current = undefined;
-    setOperation(undefined);
-    setError(undefined);
-    setLoading(false);
-    if (current?.phase === 'uia') {
-      await core.crypto.cancelSetup(current.id).catch(() => undefined);
-    }
-    onCancel();
-  }, [core, onCancel]);
+  useEffect(() => () => controller.dispose(), [controller]);
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
     evt.preventDefault();
@@ -117,30 +63,7 @@ function SetupVerification({ mode, onComplete, onCancel }: SetupVerificationProp
     if (passphraseInput && passphraseInput.value.length > 0) {
       passphrase = passphraseInput.value;
     }
-
-    const generation = generationRef.current + 1;
-    generationRef.current = generation;
-    operationRef.current = undefined;
-    setOperation(undefined);
-    setError(undefined);
-    setLoading(true);
-    const pending = unwrapCoreResult(core.crypto.setupVerification({ mode, passphrase }));
-    pendingSetupRef.current = pending;
-    pending
-      .then((next) => {
-        applyOperation(generation, next);
-      })
-      .catch((setupError: unknown) => {
-        if (alive() && generation === generationRef.current) {
-          setError(setupError as CoreError);
-        }
-      })
-      .finally(() => {
-        if (generationRef.current === generation) {
-          pendingSetupRef.current = undefined;
-          setLoading(false);
-        }
-      });
+    controller.begin({ mode, passphrase });
   };
 
   return (
@@ -158,8 +81,8 @@ function SetupVerification({ mode, onComplete, onCancel }: SetupVerificationProp
             <ActionUIA
               authData={operation.challenge}
               ongoingFlow={ongoingFlow}
-              action={handleAction}
-              onCancel={handleCancel}
+              action={controller.submit}
+              onCancel={controller.cancel}
             />
           )}
         </ActionUIAFlowsLoader>
