@@ -1620,6 +1620,7 @@ describe('matrix-js timeline range transport', () => {
           },
         ],
       });
+      const callCountBefore = driver.getCalls().length;
       expect(await core.timeline.eventsRange(roomId, { token: 'range-next', limit: 2 })).toEqual({
         ok: true,
         value: {
@@ -1636,7 +1637,18 @@ describe('matrix-js timeline range transport', () => {
           ],
         },
       });
-      expect(driver.getCalls().filter((call) => call.path.endsWith('/messages'))).toStrictEqual([
+      const relevantCalls = driver
+        .getCalls()
+        .slice(callCountBefore)
+        .filter((call) => {
+          const { path } = call;
+          return (
+            path.endsWith('/timestamp_to_event') ||
+            path.includes('/context/') ||
+            path.endsWith('/messages')
+          );
+        });
+      expect(relevantCalls).toStrictEqual([
         {
           method: 'GET',
           path: `/rooms/${encodeURIComponent(roomId)}/messages`,

@@ -994,17 +994,30 @@ export const timelineCases = [
             },
           ],
         });
+        const callCountBefore = harness.getCalls().length;
         const result = await core.timeline.eventsRange(roomId, { token: 'range-next', limit: 2 });
         expect(result.ok).toBe(true);
         if (!result.ok) return;
         expect(result.value.events.map((event) => event.eventId)).toEqual(['$two', '$three']);
         expect(result.value).not.toHaveProperty('nextToken');
-        expect(
-          harness
-            .getCalls()
-            .filter((call) => call.path.endsWith('/messages'))
-            .map((call) => call.path)
-        ).toEqual([`/rooms/${encodeURIComponent(roomId)}/messages`]);
+        const relevantCalls = harness
+          .getCalls()
+          .slice(callCountBefore)
+          .filter((call) => {
+            const { path } = call;
+            return (
+              path.endsWith('/timestamp_to_event') ||
+              path.includes('/context/') ||
+              path.endsWith('/messages')
+            );
+          });
+        expect(relevantCalls).toStrictEqual([
+          {
+            method: 'GET',
+            path: `/rooms/${encodeURIComponent(roomId)}/messages`,
+            query: { limit: '2', dir: 'f', from: 'range-next' },
+          },
+        ]);
       } finally {
         await harness.dispose(core);
       }
