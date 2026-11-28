@@ -961,7 +961,6 @@ const toPublicRoomView = (room: Record<string, unknown>): PublicRoomView => ({
   guestCanJoin: room.guest_can_join === true,
 });
 
-
 type TimelineRangeRequest =
   | { readonly kind: 'timestamp'; readonly timestamp: number; readonly limit: number }
   | { readonly kind: 'token'; readonly token: string; readonly limit: number };

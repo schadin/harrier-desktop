@@ -31,8 +31,6 @@ export type SyncFixtureMessage = {
   readonly redactionEventId?: string;
   readonly threadRoot?: string;
   readonly timestamp?: number;
-  readonly eventType?: string;
-  readonly content?: Record<string, unknown>;
   readonly stateKey?: string;
 };
 

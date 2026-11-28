@@ -315,42 +315,77 @@ function messageEvent(roomId: string, message: SyncFixtureMessage): MatrixEvent 
     relation['m.in_reply_to'] = { event_id: message.threadRoot };
   }
 
-  const content: Record<string, unknown> = message.encrypted
-    ? {
-        algorithm: 'm.megolm.v1.aes-sha2',
-        ciphertext: message.body,
-        ...(Object.keys(relation).length > 0 ? { 'm.relates_to': relation } : {}),
-      }
-    : {
-        msgtype: message.msgtype ?? 'm.text',
-        body: message.body,
-        ...(message.formattedBody !== undefined
-          ? { formatted_body: message.formattedBody, format: 'org.matrix.custom.html' }
-          : {}),
-        ...(message.url !== undefined ? { url: message.url } : {}),
-        ...(message.filename !== undefined ? { filename: message.filename } : {}),
-        ...(message.info !== undefined ? { info: message.info } : {}),
-        ...(message.replaces !== undefined
-          ? {
-              'm.new_content': {
-                msgtype: message.msgtype ?? 'm.text',
-                body: message.body,
-                ...(message.formattedBody !== undefined
-                  ? {
-                      formatted_body: message.formattedBody,
-                      format: 'org.matrix.custom.html',
-                    }
-                  : {}),
-              },
-            }
-          : {}),
-        ...(Object.keys(relation).length > 0 ? { 'm.relates_to': relation } : {}),
-      };
-  Object.assign(content, message.content ?? {});
-  if (message.redacted) Object.keys(content).forEach((key) => delete content[key]);
+  let content: Record<string, unknown>;
+  if (message.content !== undefined) {
+    content = { ...message.content };
+  } else if (message.encrypted) {
+    content = {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: message.body,
+      ...(Object.keys(relation).length > 0 ? { 'm.relates_to': relation } : {}),
+    };
+  } else {
+    content = {
+      msgtype: message.msgtype ?? 'm.text',
+      body: message.body,
+      ...(message.formattedBody !== undefined
+        ? { formatted_body: message.formattedBody, format: 'org.matrix.custom.html' }
+        : {}),
+      ...(message.url !== undefined ? { url: message.url } : {}),
+      ...(message.filename !== undefined ? { filename: message.filename } : {}),
+      ...(message.info !== undefined ? { info: message.info } : {}),
+      ...(message.replaces !== undefined
+        ? {
+            'm.new_content': {
+              msgtype: message.msgtype ?? 'm.text',
+              body: message.body,
+              ...(message.formattedBody !== undefined
+                ? {
+                    formatted_body: message.formattedBody,
+                    format: 'org.matrix.custom.html',
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      ...(Object.keys(relation).length > 0 ? { 'm.relates_to': relation } : {}),
+    };
+  }
+  if (message.formattedBody !== undefined) {
+    content.formatted_body = message.formattedBody;
+    content.format = 'org.matrix.custom.html';
+  }
+  if (message.url !== undefined) content.url = message.url;
+  if (message.filename !== undefined) content.filename = message.filename;
+  if (message.info !== undefined) content.info = message.info;
+  if (
+    message.replaces !== undefined &&
+    !Object.prototype.hasOwnProperty.call(content, 'm.new_content')
+  ) {
+    content['m.new_content'] = {
+      msgtype: message.msgtype ?? 'm.text',
+      body: message.body,
+      ...(message.formattedBody !== undefined
+        ? {
+            formatted_body: message.formattedBody,
+            format: 'org.matrix.custom.html',
+          }
+        : {}),
+    };
+  }
+  if (
+    message.replaces !== undefined ||
+    message.replyTo !== undefined ||
+    message.threadRoot !== undefined
+  ) {
+    content['m.relates_to'] = relation;
+  }
+  if (message.redacted && message.content === undefined) {
+    Object.keys(content).forEach((key) => delete content[key]);
+  }
   eventCounter += 1;
   const event = new MatrixEvent({
-    type: message.encrypted ? 'm.room.encrypted' : message.eventType ?? 'm.room.message',
+    type: message.eventType ?? (message.encrypted ? 'm.room.encrypted' : 'm.room.message'),
     sender: message.sender,
     room_id: roomId,
     event_id: message.eventId,
