@@ -53,14 +53,14 @@ export const useCoreEvent = (
 ): TimelineItem | undefined | null => {
   const core = useCore();
   const active = enabled && eventId !== '';
-  const store = useMemo(() => core.timeline.observeEvent(roomId, eventId), [core, roomId, eventId]);
+  const store = useMemo(
+    () => (active ? core.timeline.observeEvent(roomId, eventId) : null),
+    [core, roomId, eventId, active]
+  );
   const subscribe = useCallback(
-    (listener: () => void) => (active ? store.subscribe(listener) : () => undefined),
-    [store, active]
+    (listener: () => void) => (store ? store.subscribe(listener) : () => undefined),
+    [store]
   );
-  const getSnapshot = useCallback(
-    () => (active ? store.getSnapshot().value : undefined),
-    [store, active]
-  );
+  const getSnapshot = useCallback(() => (store ? store.getSnapshot().value : undefined), [store]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };

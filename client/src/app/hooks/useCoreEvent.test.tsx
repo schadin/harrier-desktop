@@ -19,18 +19,18 @@ const baseItem = (over: Partial<TimelineItem> = {}): TimelineItem =>
     ...over,
   } as TimelineItem);
 
-function Probe({ eventId }: { eventId: string }) {
-  const value = useCoreEvent('!r:example.org', eventId);
+function Probe({ eventId, enabled = true }: { eventId: string; enabled?: boolean }) {
+  const value = useCoreEvent('!r:example.org', eventId, enabled);
   let label = 'null';
   if (value === undefined) label = 'undefined';
   else if (value !== null) label = value.eventId;
   return <span>{label}</span>;
 }
 
-const render = (core: HarrierCore, eventId = '$e:example.org') =>
+const render = (core: HarrierCore, eventId = '$e:example.org', enabled = true) =>
   renderToStaticMarkup(
     <CoreProvider value={core}>
-      <Probe eventId={eventId} />
+      <Probe eventId={eventId} enabled={enabled} />
     </CoreProvider>
   );
 
@@ -72,5 +72,34 @@ describe('useCoreEvent', () => {
     store.publish(baseItem({ kind: 'message' }));
     expect(listener).toHaveBeenCalled();
     expect(render(core)).toBe('<span>$e:example.org</span>');
+  });
+});
+
+describe('useCoreEvent lazy observeEvent', () => {
+  it('does not call observeEvent when enabled=false', () => {
+    const observeEvent = vi.fn(() =>
+      createSnapshotStore<TimelineItem | null | undefined>(undefined)
+    );
+    const core = { timeline: { observeEvent } } as unknown as HarrierCore;
+    expect(render(core, '$e:example.org', false)).toBe('<span>undefined</span>');
+    expect(observeEvent).not.toHaveBeenCalled();
+  });
+
+  it("does not call observeEvent when eventId===''", () => {
+    const observeEvent = vi.fn(() =>
+      createSnapshotStore<TimelineItem | null | undefined>(undefined)
+    );
+    const core = { timeline: { observeEvent } } as unknown as HarrierCore;
+    expect(render(core, '')).toBe('<span>undefined</span>');
+    expect(observeEvent).not.toHaveBeenCalled();
+  });
+
+  it("does not call observeEvent when eventId==='' and enabled=false", () => {
+    const observeEvent = vi.fn(() =>
+      createSnapshotStore<TimelineItem | null | undefined>(undefined)
+    );
+    const core = { timeline: { observeEvent } } as unknown as HarrierCore;
+    expect(render(core, '', false)).toBe('<span>undefined</span>');
+    expect(observeEvent).not.toHaveBeenCalled();
   });
 });

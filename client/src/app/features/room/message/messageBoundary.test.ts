@@ -15,16 +15,26 @@ describe('message/timeline boundary', () => {
     expect(body).toContain('core.rooms.reportEvent');
     expect(body).toContain('unwrapCoreResult');
     expect(body).not.toContain('mx.reportEvent');
+    expect(body).toContain('reportState.status');
+    expect(source).toContain('reason ? -100 : -50');
+    expect(source).toContain('No reason provided');
+    expect(source).toContain('Message has been reported to server.');
+    expect(source).toContain('Failed to report message! Please try again.');
   });
 
   it('MessageSourceCodeItem uses core.timeline.source + formatTimelineSource', () => {
     const start = source.indexOf('export const MessageSourceCodeItem');
     const body = source.slice(start, source.indexOf('export const MessageCopyLinkItem', start));
-    expect(body).toContain('core.timeline.source');
+    expect(body).toContain('useTimelineSource');
     expect(body).toContain('formatTimelineSource');
     expect(body).not.toContain('getEventEdits');
     expect(body).not.toContain('findEventById');
     expect(body).not.toContain('getTimelineForEvent');
+    const useTimelineSource = readFileSync(
+      fileURLToPath(new URL('./useTimelineSource.ts', import.meta.url)),
+      'utf8'
+    );
+    expect(useTimelineSource).toContain('core.timeline.source');
   });
 
   it('canEditItem takes item + current user id, not raw client/event', () => {
@@ -50,13 +60,21 @@ describe('message/timeline boundary', () => {
   it('reaction toggle uses ReactionCountView.events + core send/redact', () => {
     const start = roomTimeline.indexOf('const handleReactionToggle');
     const body = roomTimeline.slice(start, roomTimeline.indexOf('const handleEdit', start));
+    expect(body).toContain('toggleReaction');
     expect(body).toContain('reactions');
-    expect(body).toContain('events');
-    expect(body).toContain('core.send.redact');
-    expect(body).toContain('core.send.reaction');
     expect(body).not.toContain('getEventReactions');
     expect(body).not.toContain('factoryEventSentBy');
     expect(body).not.toContain('eventWithShortcode');
+    const reactionToggle = readFileSync(
+      fileURLToPath(new URL('./reactionToggle.ts', import.meta.url)),
+      'utf8'
+    );
+    expect(reactionToggle).toContain('events');
+    expect(reactionToggle).toContain('event.sender');
+    expect(reactionToggle).toContain('myReaction.eventId');
+    expect(reactionToggle).toContain('core.send.redact');
+    expect(reactionToggle).toContain('core.send.reaction');
+    expect(reactionToggle).toContain('notify');
   });
 
   it('useMatrixEventRenderer and EncryptedContent are not used by RoomTimeline', () => {

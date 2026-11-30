@@ -80,6 +80,7 @@ import { notifySendError } from '../../utils/send';
 import { useSetting } from '../../state/hooks/settings';
 import { MessageLayout, settingsAtom } from '../../state/settings';
 import { Reactions, Message, Event } from './message';
+import { toggleReaction } from './message/reactionToggle';
 import { useMemberEventParser } from '../../hooks/useMemberEventParser';
 import * as customHtmlCss from '../../styles/CustomHtml.css';
 import { RoomIntro } from '../../components/room-intro';
@@ -788,19 +789,16 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
   const handleReactionToggle = useCallback(
     (targetEventId: string, key: string, shortcode?: string) => {
       const target = items.find((entry) => entry.eventId === targetEventId);
-      const reaction = (target?.reactions ?? []).find((entry) => entry.key === key);
-      const myReaction = reaction?.events.find((event) => event.sender === mx.getUserId());
-
-      if (myReaction) {
-        core.send.redact(roomId, myReaction.eventId).then((result) => {
-          if (!result.ok) notifySendError(result.error);
-        });
-        return;
-      }
-      const rShortcode = shortcode || reaction?.events.find((event) => event.shortcode)?.shortcode;
-      core.send.reaction(roomId, targetEventId, key, rShortcode).then((result) => {
-        if (!result.ok) notifySendError(result.error);
-      });
+      toggleReaction(
+        core,
+        roomId,
+        targetEventId,
+        key,
+        shortcode,
+        target?.reactions,
+        mx.getUserId(),
+        notifySendError
+      );
     },
     [core, mx, roomId, items]
   );

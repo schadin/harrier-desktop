@@ -28,13 +28,12 @@ import React, {
   MouseEventHandler,
   ReactNode,
   useCallback,
-  useEffect,
   useState,
 } from 'react';
 import FocusTrap from 'focus-trap-react';
 import { useHover, useFocusWithin } from 'react-aria';
 import classNames from 'classnames';
-import type { ReactionCountView, RoomView, TimelineItem, TimelineSourceView } from '@harrier/core';
+import type { ReactionCountView, RoomView, TimelineItem } from '@harrier/core';
 
 import type { RoomPinnedEventsEventContent } from '../../../../types/matrix/protocol';
 import {
@@ -52,6 +51,7 @@ import { canEditItem } from '../../../utils/room';
 
 import { toMediaRef, useMediaUrl } from '../../../utils/coreMedia';
 import { formatTimelineSource } from '../../../utils/timelineSource';
+import { useTimelineSource } from './useTimelineSource';
 import { timeDayMonthYear, timeHourMinute } from '../../../utils/time';
 import { MessageLayout, MessageSpacing } from '../../../state/settings';
 import { useMatrixClient } from '../../../hooks/useMatrixClient';
@@ -242,19 +242,7 @@ export const MessageSourceCodeItem = as<
 >(({ roomId, eventId, onClose, ...props }, ref) => {
   const core = useCore();
   const [open, setOpen] = useState(false);
-  const [source, setSource] = useState<TimelineSourceView | null>(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    let cancelled = false;
-    core.timeline.source(roomId, eventId).then((result) => {
-      if (cancelled) return;
-      setSource(result.ok ? result.value : null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [core, roomId, eventId, open]);
+  const { source } = useTimelineSource(core, roomId, eventId, open);
 
   const handleClose = () => {
     setOpen(false);
