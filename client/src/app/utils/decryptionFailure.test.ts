@@ -1,7 +1,9 @@
+import type { DecryptionFailureCode } from '@harrier/core';
 import { describe, expect, it } from 'vitest';
 import {
   getDecryptionFailureActionLabelKey,
   getDecryptionFailureReason,
+  isRetryableDecryptionFailureReason,
 } from './decryptionFailure';
 
 describe('getDecryptionFailureReason', () => {
@@ -43,5 +45,35 @@ describe('getDecryptionFailureReason', () => {
       expect(getDecryptionFailureReason(code).titleKey).toBe('DecryptionFailure.Reason.Unknown');
       expect(getDecryptionFailureReason(code).action).toBeUndefined();
     });
+  });
+});
+
+describe('core DecryptionFailureCode (no duplicate drift)', () => {
+  it('maps every core DecryptionFailureCode', () => {
+    const codes: DecryptionFailureCode[] = [
+      'MEGOLM_UNKNOWN_INBOUND_SESSION_ID',
+      'MEGOLM_KEY_WITHHELD',
+      'MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE',
+      'OLM_UNKNOWN_MESSAGE_INDEX',
+      'HISTORICAL_MESSAGE_NO_KEY_BACKUP',
+      'HISTORICAL_MESSAGE_BACKUP_UNCONFIGURED',
+      'HISTORICAL_MESSAGE_WORKING_BACKUP',
+      'HISTORICAL_MESSAGE_USER_NOT_JOINED',
+      'SENDER_IDENTITY_PREVIOUSLY_VERIFIED',
+      'UNSIGNED_SENDER_DEVICE',
+      'UNKNOWN_SENDER_DEVICE',
+      'UNKNOWN_ERROR',
+    ];
+    codes.forEach((code) => {
+      expect(
+        getDecryptionFailureReason(code).titleKey.startsWith('DecryptionFailure.Reason.')
+      ).toBe(true);
+    });
+  });
+
+  it('retryable detection consumes core code', () => {
+    const code: DecryptionFailureCode = 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID';
+    expect(isRetryableDecryptionFailureReason(code)).toBe(true);
+    expect(isRetryableDecryptionFailureReason('UNKNOWN_ERROR')).toBe(false);
   });
 });

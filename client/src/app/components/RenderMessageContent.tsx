@@ -2,8 +2,8 @@ import React from 'react';
 import { HTMLReactParserOptions } from 'html-react-parser';
 import { Opts } from 'linkifyjs';
 import { config } from 'folds';
+import type { DecryptionFailureCode } from '@harrier/core';
 import { MsgType } from '../../types/matrix/protocol';
-import type { DecryptionFailureCodeView } from '../utils/decryptionFailure';
 import {
   AudioContent,
   DownloadFile,
@@ -45,7 +45,7 @@ type RenderMessageContentProps = {
   htmlReactParserOptions: HTMLReactParserOptions;
   linkifyOpts: Opts;
   outlineAttachment?: boolean;
-  decryptionFailureReason?: DecryptionFailureCodeView | string | null;
+  decryptionFailureReason?: DecryptionFailureCode | string | null;
   onRequestKey?: () => void;
   onVerifyDevice?: () => void;
   onRestoreBackup?: () => void;

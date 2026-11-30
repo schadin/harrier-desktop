@@ -1,6 +1,5 @@
 import type { HarrierCore, TimelineItem, TimelineView } from '@harrier/core';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useCore } from './useCore';
 
 export const useCoreTimeline = (roomId: string): TimelineView => {
@@ -53,19 +52,15 @@ export const useCoreEvent = (
   enabled = true
 ): TimelineItem | undefined | null => {
   const core = useCore();
-  const { data, error } = useQuery({
-    enabled: enabled && eventId !== '',
-    queryKey: ['core-event', roomId, eventId],
-    queryFn: async () => {
-      const result = await core.timeline.event(roomId, eventId);
-      if (!result.ok) throw result.error;
-      return result.value;
-    },
-    staleTime: Infinity,
-    gcTime: 60 * 60 * 1000, // 1hour
-  });
-
-  if (!enabled) return undefined;
-  if (error) return null;
-  return data;
+  const active = enabled && eventId !== '';
+  const store = useMemo(() => core.timeline.observeEvent(roomId, eventId), [core, roomId, eventId]);
+  const subscribe = useCallback(
+    (listener: () => void) => (active ? store.subscribe(listener) : () => undefined),
+    [store, active]
+  );
+  const getSnapshot = useCallback(
+    () => (active ? store.getSnapshot().value : undefined),
+    [store, active]
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };

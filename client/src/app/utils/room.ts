@@ -1,14 +1,12 @@
 import { IconName, IconSrc } from 'folds';
 
-import type { HarrierCore, RoomView, TimelineItem } from '@harrier/core';
+import type { HarrierCore, MemberView, RoomView, TimelineItem } from '@harrier/core';
 import { toMediaRef } from './coreMedia';
 import {
   EventTimelineDirection,
   EventTimelineSetLike,
-  EventType,
   IMentions,
   JoinRule,
-  MatrixClientLike,
   MatrixEventLike,
   RelationType,
   RoomLike,
@@ -223,6 +221,20 @@ export const getMemberAvatarMxc = (room: RoomLike, userId: string): string | und
   const member = room.getMember(userId);
   return member?.getMxcAvatarUrl();
 };
+export const getMemberDisplayNameFromMembers = (
+  members: readonly MemberView[],
+  userId: string
+): string | undefined => {
+  const member = members.find((entry) => entry.userId === userId);
+  const name = member?.rawDisplayName;
+  if (name === userId) return undefined;
+  return name;
+};
+
+export const getMemberAvatarMxcFromMembers = (
+  members: readonly MemberView[],
+  userId: string
+): string | undefined => members.find((entry) => entry.userId === userId)?.avatarMxc;
 
 export const isMembershipContentChanged = (
   content: { membership?: unknown; reason?: unknown },
@@ -244,16 +256,6 @@ export const getReactionContent = (eventId: string, key: string, shortcode?: str
   },
   shortcode,
 });
-
-export const getEventReactions = <T extends EventTimelineSetLike>(
-  timelineSet: T,
-  eventId: string
-): ReturnType<T['relations']['getChildEventsForEvent']> =>
-  timelineSet.relations.getChildEventsForEvent(
-    eventId,
-    RelationType.Annotation,
-    EventType.Reaction
-  ) as ReturnType<T['relations']['getChildEventsForEvent']>;
 
 export const getEventEdits = <T extends EventTimelineSetLike>(
   timelineSet: T,
@@ -284,10 +286,11 @@ export const getEditedEvent = <T extends EventTimelineSetLike>(
 };
 
 export const canEditItem = (
-  mx: MatrixClientLike,
-  item: Extract<TimelineItem, { kind: 'message' }>
+  item: TimelineItem,
+  currentUserId: string | null | undefined
 ): boolean =>
-  item.sender === mx.getUserId() &&
+  item.kind === 'message' &&
+  item.sender === currentUserId &&
   (item.replyTo === undefined || item.threadRoot !== undefined) &&
   (item.content.msgtype === MsgType.Text ||
     item.content.msgtype === MsgType.Emote ||

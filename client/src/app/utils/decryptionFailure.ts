@@ -1,15 +1,4 @@
-export type DecryptionFailureCodeView =
-  | 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID'
-  | 'MEGOLM_KEY_WITHHELD'
-  | 'MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE'
-  | 'OLM_UNKNOWN_MESSAGE_INDEX'
-  | 'HISTORICAL_MESSAGE_NO_KEY_BACKUP'
-  | 'HISTORICAL_MESSAGE_BACKUP_UNCONFIGURED'
-  | 'HISTORICAL_MESSAGE_WORKING_BACKUP'
-  | 'HISTORICAL_MESSAGE_USER_NOT_JOINED'
-  | 'SENDER_IDENTITY_PREVIOUSLY_VERIFIED'
-  | 'UNSIGNED_SENDER_DEVICE'
-  | 'UNKNOWN_SENDER_DEVICE';
+import type { DecryptionFailureCode } from '@harrier/core';
 
 export type DecryptionFailureActionId = 'requestKey' | 'verifyDevice' | 'restoreBackup';
 
@@ -23,7 +12,7 @@ const REASON_KEY_PREFIX = 'DecryptionFailure.Reason';
 const key = (name: string) => `${REASON_KEY_PREFIX}.${name}`;
 
 export const getDecryptionFailureReason = (
-  code: DecryptionFailureCodeView | string | null | undefined
+  code: DecryptionFailureCode | string | null | undefined
 ): DecryptionFailureReasonContent => {
   switch (code) {
     case 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID':
@@ -66,6 +55,6 @@ export const getDecryptionFailureActionLabelKey = (action: DecryptionFailureActi
 };
 
 export const isRetryableDecryptionFailureReason = (
-  code: DecryptionFailureCodeView | string | null | undefined
+  code: DecryptionFailureCode | string | null | undefined
 ): boolean =>
   code === 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID' || code === 'HISTORICAL_MESSAGE_WORKING_BACKUP';

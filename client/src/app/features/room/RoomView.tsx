@@ -146,7 +146,7 @@ export function RoomView({ eventId }: { eventId?: string }) {
       <Box grow="Yes" direction="Column">
         <RoomTimeline
           key={roomId}
-          room={room}
+          roomId={roomId}
           eventId={eventId}
           roomInputRef={roomInputRef}
           editor={editor}

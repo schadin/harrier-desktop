@@ -10,7 +10,6 @@ import { AccountDataEvent } from '../../types/matrix/accountData';
 import {
   EventTimelineDirection,
   MatrixClientLike,
-  MatrixEventLike,
   RoomLike,
   RoomMemberLike,
 } from '../../types/matrix/legacyStructural';
@@ -110,12 +109,6 @@ export const decryptFile = async (
 };
 
 export type TUploadContent = File | Blob;
-
-export const factoryEventSentBy = (senderId: string) => (ev: MatrixEventLike) =>
-  ev.getSender() === senderId;
-
-export const eventWithShortcode = (ev: MatrixEventLike) =>
-  typeof ev.getContent().shortcode === 'string';
 
 export const guessDmRoomUserId = (room: RoomLike, myUserId: string): string => {
   const getOldestMember = (members: RoomMemberLike[]): RoomMemberLike | undefined => {

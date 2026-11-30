@@ -1,7 +1,7 @@
 import React, { CSSProperties, ReactNode, useState } from 'react';
 import { Box, Chip, Icon, Icons, Text, toRem } from 'folds';
+import type { DecryptionFailureCode } from '@harrier/core';
 import type { IContent } from '../../../types/matrix/protocol';
-import type { DecryptionFailureCodeView } from '../../utils/decryptionFailure';
 import { JUMBO_EMOJI_REG, URL_REG } from '../../utils/regex';
 import { trimReplyFromBody } from '../../utils/room';
 import {
@@ -41,7 +41,7 @@ export function MBadEncrypted({
   onVerifyDevice,
   onRestoreBackup,
 }: {
-  decryptionFailureReason?: DecryptionFailureCodeView | string | null;
+  decryptionFailureReason?: DecryptionFailureCode | string | null;
   onRequestKey?: () => void;
   onVerifyDevice?: () => void;
   onRestoreBackup?: () => void;
