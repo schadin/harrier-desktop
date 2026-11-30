@@ -1,6 +1,13 @@
-import type { HarrierCore, TimelineItem } from '@harrier/core';
+import type {
+  MemberView,
+  RoomView,
+  SessionView,
+  TimelineItem,
+  TimelineView,
+  UnreadCountView,
+  UserProfileView,
+} from '@harrier/core';
 import { factoryRoomIdByActivity } from '@harrier/core';
-import { RoomToUnread } from '../../../../types/matrix/room';
 import { getMxIdLocalPart } from '../../../utils/matrix';
 import { PaletteCategory, PaletteItem, ScoredPaletteItem } from './types';
 
@@ -63,76 +70,72 @@ const getMessagePreviewBody = (item: UnreadTimelineItem, labels: UnreadPreviewLa
   return body.length > PREVIEW_BODY_LIMIT ? `${body.slice(0, PREVIEW_BODY_LIMIT)}…` : body;
 };
 
-const getEventSenderName = (core: HarrierCore, roomId: string, senderId: string): string => {
-  const member = core.rooms
-    .members(roomId)
-    .getSnapshot()
-    .value.find(({ userId }) => userId === senderId);
+const getEventSenderName = (
+  members: readonly MemberView[],
+  profiles: Readonly<Record<string, UserProfileView>>,
+  senderId: string
+): string => {
+  const member = members.find(({ userId }) => userId === senderId);
   if (member?.displayName) return member.displayName;
-  const profile = core.presence.profile(senderId).getSnapshot().value;
-  if (profile.displayName) return profile.displayName;
+  const profile = profiles[senderId];
+  if (profile?.displayName) return profile.displayName;
   return getMxIdLocalPart(senderId) ?? senderId;
 };
 
-/**
- * Первое непрочитанное сообщение комнаты: первое входящее (не своё) событие
- * после прочитанного (read receipt) в core timeline. Собственные сообщения
- * пропускаются — read receipt не сдвигается при их отправке, поэтому они не
- * должны попадать в превью как «непрочитанные».
- */
-const getFirstUnreadEvent = (
-  core: HarrierCore,
-  roomId: string,
-  myUserId: string
-): UnreadTimelineItem | undefined => {
-  const timeline = core.timeline.liveTimeline(roomId).getSnapshot().value;
-  // unreadStartIndex отсутствует, когда receipt вне загруженного диапазона.
-  const startIndex = timeline.unreadStartIndex ?? 0;
+export type UnreadPreviewInput = {
+  readonly session: SessionView | null;
+  readonly timeline: TimelineView;
+  readonly members: readonly MemberView[];
+  readonly profiles: Readonly<Record<string, UserProfileView>>;
+};
 
+const getFirstUnreadEvent = (
+  session: SessionView | null,
+  timeline: TimelineView
+): UnreadTimelineItem | undefined => {
+  const myUserId = session?.userId;
+  if (!myUserId) return undefined;
+  const startIndex = timeline.unreadStartIndex ?? 0;
   return timeline.items
     .slice(startIndex)
     .find((item): item is UnreadTimelineItem => item.sender !== myUserId && isMessageItem(item));
 };
 
 export const getUnreadPreview = (
-  core: HarrierCore,
-  roomId: string,
+  input: UnreadPreviewInput,
   labels: UnreadPreviewLabels
 ): UnreadPreview | undefined => {
-  const myUserId = core.auth.session.getSnapshot().value?.userId;
-  if (!myUserId) return undefined;
-
-  const firstUnread = getFirstUnreadEvent(core, roomId, myUserId);
+  const firstUnread = getFirstUnreadEvent(input.session, input.timeline);
   if (!firstUnread) return undefined;
-
   return {
-    sender: getEventSenderName(core, roomId, firstUnread.sender),
+    sender: getEventSenderName(input.members, input.profiles, firstUnread.sender),
     body: getMessagePreviewBody(firstUnread, labels),
   };
 };
 
-/**
- * Список непрочитанных комнат в формате палитры:
- * с превью первого непрочитанного сообщения, сортировка — по highlight,
- * затем по количеству непрочитанных, затем по активности.
- */
+export type UnreadPaletteRoomInput = {
+  readonly item: PaletteItem;
+  readonly room: RoomView | null;
+  readonly timeline: TimelineView;
+  readonly members: readonly MemberView[];
+  readonly profiles: Readonly<Record<string, UserProfileView>>;
+  readonly unread: UnreadCountView;
+};
+
 export const buildUnreadPaletteItems = (
-  items: PaletteItem[],
-  core: HarrierCore,
-  roomToUnread: RoomToUnread,
+  session: SessionView | null,
+  rooms: readonly UnreadPaletteRoomInput[],
   labels: UnreadPreviewLabels
 ): ScoredPaletteItem[] => {
   const unreadItems: ScoredPaletteItem[] = [];
 
-  items.forEach((item) => {
+  rooms.forEach(({ item, timeline, members, profiles, unread }) => {
     if (item.category !== PaletteCategory.Rooms) return;
     const { roomId } = item;
     if (!roomId) return;
+    if (unread.total === 0 && unread.highlight === 0) return;
 
-    const unread = roomToUnread.get(roomId);
-    if (!unread || (unread.total === 0 && unread.highlight === 0)) return;
-
-    const preview = getUnreadPreview(core, roomId, labels);
+    const preview = getUnreadPreview({ session, timeline, members, profiles }, labels);
     const itemWithPreview: PaletteItem = preview
       ? { ...item, preview: `${preview.sender}: ${preview.body}` }
       : item;
@@ -144,7 +147,7 @@ export const buildUnreadPaletteItems = (
   });
 
   const byActivity = factoryRoomIdByActivity((roomId) => {
-    const room = core.rooms.room(roomId).getSnapshot().value;
+    const room = rooms.find((entry) => entry.item.roomId === roomId)?.room;
     return room ? { name: room.name, lastActiveTimestamp: room.lastActiveTimestamp } : undefined;
   });
 
@@ -156,7 +159,6 @@ export const buildUnreadPaletteItems = (
   return unreadItems.slice(0, UNREAD_LIST_LIMIT);
 };
 
-/** Вхождение строки запроса в заголовке/превью (без fuzzy-ранжирования) */
 export const matchUnreadItem = (item: PaletteItem, query: string): boolean => {
   const q = query.trim().toLowerCase();
   if (!q) return true;

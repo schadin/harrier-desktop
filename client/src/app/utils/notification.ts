@@ -4,6 +4,7 @@ import {
   sendNotification,
   removeActive,
 } from '@tauri-apps/plugin-notification';
+import type { JsonObject } from '@harrier/core';
 
 let tauriDetected: boolean | undefined;
 
@@ -71,22 +72,22 @@ function hashStringToInt(str: string): number {
   return Math.abs(hash) % 2147483647;
 }
 
-export type NotificationMessageContent = {
+type NotificationMessageContent = {
   msgtype?: string;
   body?: string;
 };
 
-export type NotificationMessageEvent = {
-  getContent(): NotificationMessageContent;
-  isRedacted(): boolean;
+export type NotificationPreviewInput = {
+  readonly content: JsonObject;
+  readonly redacted?: boolean;
 };
 
-export function extractMessagePreview(mEvent: NotificationMessageEvent): string {
-  const content = mEvent.getContent();
-  const msgtype = content?.msgtype;
-  const body = content?.body;
+export function extractMessagePreview(input: NotificationPreviewInput): string {
+  if (input.redacted) return 'Message deleted';
 
-  if (mEvent.isRedacted()) return 'Message deleted';
+  const content = (input.content ?? {}) as NotificationMessageContent;
+  const msgtype = typeof content.msgtype === 'string' ? content.msgtype : undefined;
+  const body = typeof content.body === 'string' ? content.body : undefined;
 
   if (msgtype === 'm.text' || msgtype === 'm.notice') {
     return body ? truncate(body, 100) : 'Sent a message';

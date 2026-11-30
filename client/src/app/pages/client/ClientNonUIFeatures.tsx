@@ -91,18 +91,16 @@ const isNotificationTimelineItem = (item: TimelineItem): boolean =>
 
 const getNotificationPreview = (item: TimelineItem): string => {
   if (item.kind === 'message') {
-    return extractMessagePreview({
-      getContent: () => ({ msgtype: item.content.msgtype, body: item.content.body }),
-      isRedacted: () => false,
-    });
+    return extractMessagePreview({ content: item.content.raw });
   }
   if (item.kind === 'sticker') {
+    const { body } = item.content;
     return extractMessagePreview({
-      getContent: () => ({
-        body: typeof item.content.body === 'string' ? item.content.body : undefined,
-      }),
-      isRedacted: () => false,
+      content: typeof body === 'string' ? { body } : {},
     });
+  }
+  if (item.kind === 'redacted') {
+    return extractMessagePreview({ content: {}, redacted: true });
   }
   if (item.kind === 'encrypted') return item.preview;
   return 'Sent a message';

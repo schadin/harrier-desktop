@@ -4,11 +4,9 @@ import type { HarrierCore, MemberView, RoomView, TimelineItem } from '@harrier/c
 import { toMediaRef } from './coreMedia';
 import {
   EventTimelineDirection,
-  EventTimelineSetLike,
   IMentions,
   JoinRule,
   MatrixEventLike,
-  RelationType,
   RoomLike,
 } from '../../types/matrix/legacyStructural';
 import { MsgType } from '../../types/matrix/protocol';
@@ -24,16 +22,6 @@ type EventFromRoomState<S> = S extends {
 
 type RoomEvent<R extends RoomLike> = EventFromRoomState<
   NonNullable<ReturnType<ReturnType<R['getLiveTimeline']>['getState']>>
->;
-
-type EventFromRelations<R> = R extends { getRelations(): infer E }
-  ? E extends MatrixEventLike[]
-    ? E[number]
-    : never
-  : never;
-
-type TimelineSetEvent<T extends EventTimelineSetLike> = EventFromRelations<
-  ReturnType<T['relations']['getChildEventsForEvent']>
 >;
 
 export const getStateEvent = <R extends RoomLike>(
@@ -256,34 +244,6 @@ export const getReactionContent = (eventId: string, key: string, shortcode?: str
   },
   shortcode,
 });
-
-export const getEventEdits = <T extends EventTimelineSetLike>(
-  timelineSet: T,
-  eventId: string,
-  eventType: string
-): ReturnType<T['relations']['getChildEventsForEvent']> =>
-  timelineSet.relations.getChildEventsForEvent(
-    eventId,
-    RelationType.Replace,
-    eventType
-  ) as ReturnType<T['relations']['getChildEventsForEvent']>;
-
-export const getLatestEdit = <E extends MatrixEventLike>(
-  targetEvent: MatrixEventLike,
-  editEvents: E[]
-): E | undefined => {
-  const eventByTargetSender = (rEvent: E) => rEvent.getSender() === targetEvent.getSender();
-  return editEvents.sort((m1, m2) => m2.getTs() - m1.getTs()).find(eventByTargetSender);
-};
-
-export const getEditedEvent = <T extends EventTimelineSetLike>(
-  mEventId: string,
-  mEvent: MatrixEventLike,
-  timelineSet: T
-): TimelineSetEvent<T> | undefined => {
-  const edits = getEventEdits(timelineSet, mEventId, mEvent.getType());
-  return edits && (getLatestEdit(mEvent, edits.getRelations()) as TimelineSetEvent<T> | undefined);
-};
 
 export const canEditItem = (
   item: TimelineItem,

@@ -201,7 +201,38 @@ export function Search({ requestClose }: SearchProps) {
 
   const results = useMemo(() => {
     if (unreadMode) {
-      const unreadItems = buildUnreadPaletteItems(items, core, roomToUnread, unreadPreviewLabels);
+      const session = core.auth.session.getSnapshot().value;
+      const unreadInputs = items
+        .filter((item) => item.category === PaletteCategory.Rooms && item.roomId)
+        .flatMap((item) => {
+          const { roomId } = item;
+          if (!roomId) return [];
+          const unread = roomToUnread.get(roomId);
+          if (!unread || (unread.total === 0 && unread.highlight === 0)) return [];
+          const timeline = core.timeline.liveTimeline(roomId).getSnapshot().value;
+          const members = core.rooms.members(roomId).getSnapshot().value;
+          const profiles: Record<
+            string,
+            { userId: string; displayName?: string; avatarUrl?: string }
+          > = {};
+          timeline.items.forEach((timelineItem) => {
+            if (profiles[timelineItem.sender]) return;
+            profiles[timelineItem.sender] = core.presence
+              .profile(timelineItem.sender)
+              .getSnapshot().value;
+          });
+          return [
+            {
+              item,
+              room: core.rooms.room(roomId).getSnapshot().value,
+              timeline,
+              members,
+              profiles,
+              unread,
+            },
+          ];
+        });
+      const unreadItems = buildUnreadPaletteItems(session, unreadInputs, unreadPreviewLabels);
       if (parsedQuery.query === '') return unreadItems;
       return unreadItems.filter((scored) => matchUnreadItem(scored.item, parsedQuery.query));
     }

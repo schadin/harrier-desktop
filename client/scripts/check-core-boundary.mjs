@@ -76,6 +76,117 @@ walk(contract, (file) => {
   });
 });
 
+const scopedFiles = new Set([
+  'src/app/pages/client/inbox/Notifications.tsx',
+  'src/app/pages/client/ClientNonUIFeatures.tsx',
+  'src/app/utils/notification.ts',
+  'src/app/features/message-search/SearchResultGroup.tsx',
+  'src/app/features/search/Search.tsx',
+  'src/app/features/search/palette/unread.ts',
+  'src/app/features/search/palette/usePaletteItems.ts',
+]);
+
+const noContextFiles = new Set([
+  'src/app/pages/client/inbox/Notifications.tsx',
+  'src/app/features/message-search/SearchResultGroup.tsx',
+]);
+
+const forbiddenScopedIdentifiers = [
+  'MatrixEventLike',
+  'RoomLike',
+  'EventTimelineLike',
+  'EventTimelineSetLike',
+  'NotificationEvent',
+  'UnreadClientLike',
+  'UnreadRoomLike',
+  'UnreadEventLike',
+];
+
+const forbiddenScopedImports = [
+  'useMatrixClient',
+  'useMatrixEventRenderer',
+  'EncryptedContent',
+  'getEditedEvent',
+];
+
+const forbiddenScopedCalls = [
+  '.getRoom(',
+  '.getRooms(',
+  '.getTimelineForEvent(',
+  '.getUnfilteredTimelineSet(',
+  '.findEventById(',
+  '.getUnsigned(',
+  '.getContent(',
+  '.isRedacted(',
+  '.decryptionFailureReason',
+];
+
+const hasIdentifier = (file, name) => {
+  const text = fs.readFileSync(file, 'utf8');
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  let found = false;
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isIdentifier(node) && node.text === name) found = true;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+};
+
+walk(path.join(root, 'src'), (file) => {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  if (!scopedFiles.has(rel)) return;
+  const text = fs.readFileSync(file, 'utf8');
+
+  forbiddenScopedImports.forEach((name) => {
+    if (text.includes(name)) {
+      errors.push(`${rel}: запрещённый raw/import ${name} в f3 scope`);
+    }
+  });
+
+  forbiddenScopedIdentifiers.forEach((name) => {
+    if (hasIdentifier(file, name)) {
+      errors.push(`${rel}: запрещённый raw идентификатор ${name} в f3 scope`);
+    }
+  });
+
+  forbiddenScopedCalls.forEach((call) => {
+    if (text.includes(call)) {
+      errors.push(`${rel}: запрещённый raw call ${call} в f3 scope`);
+    }
+  });
+
+  if (noContextFiles.has(rel) && text.includes('core.timeline.event(')) {
+    errors.push(`${rel}: core.timeline.event( запрещён в f3 inbox/search`);
+  }
+});
+
+const deletedFiles = [
+  'src/app/hooks/useMatrixEventRenderer.ts',
+  'src/app/features/room/message/EncryptedContent.tsx',
+];
+
+deletedFiles.forEach((rel) => {
+  if (fs.existsSync(path.join(root, rel))) {
+    errors.push(`${rel}: файл должен быть удалён после f3`);
+  }
+});
+
+walk(path.join(root, 'src'), (file) => {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  if (/\.test\.[tj]sx?$/.test(rel)) return;
+  const text = fs.readFileSync(file, 'utf8');
+  if (
+    /(?:from\s+['"][^'"]*useMatrixEventRenderer['"]|import\s+.*useMatrixEventRenderer)/.test(text)
+  ) {
+    errors.push(`${rel}: useMatrixEventRenderer должен иметь 0 consumers после f3`);
+  }
+  if (/(?:from\s+['"][^'"]*EncryptedContent['"]|\bEncryptedContent\b)/.test(text)) {
+    errors.push(`${rel}: EncryptedContent должен иметь 0 consumers после f3`);
+  }
+});
+
 if (errors.length > 0) {
   process.stderr.write(`Core boundary check failed:\n${errors.join('\n')}\n`);
   process.exit(1);

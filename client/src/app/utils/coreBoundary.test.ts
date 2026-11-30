@@ -94,4 +94,48 @@ describe('core boundary CLI', () => {
     expect(result.stderr).toContain('packages/core/src/legacy.ts');
     expect(result.stderr).toContain('EventTimelineSetHandlerMap');
   });
+
+  it('rejects raw identifiers in f3 scoped files', () => {
+    const result = runBoundary({
+      'src/app/pages/client/inbox/Notifications.tsx':
+        'export type X = MatrixEventLike | RoomLike | EventTimelineLike | EventTimelineSetLike;\n',
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('MatrixEventLike');
+  });
+
+  it('rejects raw imports/hooks in f3 scoped files', () => {
+    const result = runBoundary({
+      'src/app/features/message-search/SearchResultGroup.tsx':
+        "import { useMatrixEventRenderer } from '../../hooks/useMatrixEventRenderer';\nexport const x = useMatrixEventRenderer;\n",
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('useMatrixEventRenderer');
+  });
+
+  it('rejects raw property calls in f3 scoped files', () => {
+    const result = runBoundary({
+      'src/app/pages/client/inbox/Notifications.tsx':
+        'export const x = (room: any) => room.getTimelineForEvent("e");\n',
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('.getTimelineForEvent(');
+  });
+
+  it('rejects core.timeline.event in inbox/search scoped files', () => {
+    const result = runBoundary({
+      'src/app/features/message-search/SearchResultGroup.tsx':
+        'export const x = (core: any) => core.timeline.event("r","e");\n',
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('core.timeline.event(');
+  });
+
+  it('accepts plain core types in f3 scoped files', () => {
+    const result = runBoundary({
+      'src/app/features/search/palette/unread.ts':
+        "import type { RoomView, TimelineItem, NotificationView, SessionView } from '@harrier/core';\nexport type X = RoomView | TimelineItem | NotificationView | SessionView;\n",
+    });
+    expectAccepted(result);
+  });
 });

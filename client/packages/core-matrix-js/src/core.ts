@@ -2421,13 +2421,15 @@ export function createMatrixJsCore(
   const resolveEvent = async (
     roomId: string,
     eventId: string,
-    epoch: number
+    epoch: number,
+    options: { fetchContext?: boolean } = {}
   ): Promise<MatrixEvent | undefined> => {
     if (!isTimelineLifecycleCurrent(epoch)) return undefined;
     const room = client.getRoom(roomId);
     if (!room) return undefined;
     const local = resolveLocalEvent(roomId, eventId);
     if (local) return local;
+    if (options.fetchContext === false) return undefined;
     try {
       const timeline = await client.getEventTimeline(room.getUnfilteredTimelineSet(), eventId);
       if (!isTimelineLifecycleCurrent(epoch) || client.getRoom(roomId) !== room) return undefined;
@@ -2466,9 +2468,10 @@ export function createMatrixJsCore(
     roomId: string,
     eventId: string,
     epoch: number,
-    store: WritableSnapshotStore<TimelineItem | null | undefined>
+    store: WritableSnapshotStore<TimelineItem | null | undefined>,
+    options: { fetchContext?: boolean } = {}
   ): Promise<void> => {
-    const event = await resolveEvent(roomId, eventId, epoch);
+    const event = await resolveEvent(roomId, eventId, epoch, options);
     if (
       !isTimelineLifecycleCurrent(epoch) ||
       eventStores.get(eventStoreKey(roomId, eventId))?.store !== store
@@ -4266,16 +4269,18 @@ export function createMatrixJsCore(
             existing.store.getSnapshot().value === undefined &&
             isTimelineLifecycleCurrent(lifecycleEpoch)
           ) {
-            resolveAndPublishEvent(roomId, eventId, lifecycleEpoch, existing.store).catch(
-              () => undefined
-            );
+            resolveAndPublishEvent(roomId, eventId, lifecycleEpoch, existing.store, {
+              fetchContext: false,
+            }).catch(() => undefined);
           }
           return existing.store;
         }
         const store = createSnapshotStore<TimelineItem | null | undefined>(undefined);
         eventStores.set(key, { roomId, eventId, store });
         if (stateLifecycleActive && isTimelineLifecycleCurrent(lifecycleEpoch)) {
-          resolveAndPublishEvent(roomId, eventId, lifecycleEpoch, store).catch(() => undefined);
+          resolveAndPublishEvent(roomId, eventId, lifecycleEpoch, store, {
+            fetchContext: false,
+          }).catch(() => undefined);
         }
         return store;
       },
