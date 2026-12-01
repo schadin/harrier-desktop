@@ -42,6 +42,27 @@ export const addRoomIdToMDirect = async (
   await setAccountData(core, AccountDataEvent.Direct, next);
 };
 
+export const removeRoomIdFromMDirect = async (core: HarrierCore, roomId: string): Promise<void> => {
+  const current = core.auth.accountData(AccountDataEvent.Direct).getSnapshot().value;
+  const next: JsonObject = structuredClone(current ?? {});
+
+  Object.entries(next).forEach(([targetUserId, roomIds]) => {
+    if (!Array.isArray(roomIds)) return;
+    next[targetUserId] = roomIds.filter((id) => id !== roomId);
+  });
+
+  await setAccountData(core, AccountDataEvent.Direct, next);
+};
+
+export const getIgnoredUsers = (core: HarrierCore): string[] => {
+  const ignored = core.auth.accountData(AccountDataEvent.IgnoredUserList).getSnapshot()
+    .value?.ignored_users;
+
+  return ignored && typeof ignored === 'object' && !Array.isArray(ignored)
+    ? Object.keys(ignored)
+    : [];
+};
+
 export const createPrivateRoomAndInvite = async (
   core: HarrierCore,
   options: { userId: string; encrypted: boolean; version: string }

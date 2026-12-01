@@ -16,6 +16,8 @@ const TARGET_FILES = [
   'src/app/features/settings/devices/LocalBackup.tsx',
   'src/app/components/DeviceVerificationSetup.tsx',
   'src/client/initMatrix.ts',
+  'src/app/features/common-settings/developer-tools/DevelopTools.tsx',
+  'src/app/features/common-settings/developer-tools/StateEventEditor.tsx',
 ];
 
 const readTarget = (path: string): string =>
@@ -203,5 +205,27 @@ describe('core contract boundary', () => {
     const removeCleanup = source.indexOf('setAlertRemove(false);', removeCall);
     expect(removeCall).toBeGreaterThanOrEqual(0);
     expect(removeCleanup).toBeGreaterThan(removeCall);
+  });
+
+  it('keeps developer tools on room-id core hooks and writes', () => {
+    const develop = readTarget(TARGET_FILES[13]);
+    const send = readTarget(TARGET_FILES[0]);
+    const editor = readTarget(TARGET_FILES[14]);
+
+    expect(develop).toContain('useRoomId');
+    expect(develop).toContain('core.rooms.setAccountData(');
+    expect(send).toContain('useRoomId');
+    expect(send).toContain('core.send.sendEvent(');
+    expect(send).toContain('sendRoomState(');
+    expect(editor).toContain('useRoomId');
+    expect(editor).toContain('useStateEvent({ roomId }, type, stateKey)');
+    expect(editor).not.toContain('as unknown as StateEvent');
+    expect(editor).toContain('sendRoomState(');
+    expect(editor).toContain('useCoreSession()');
+
+    [develop, send, editor].forEach((source) => {
+      expect(source).not.toContain('useRoom()');
+      expect(source).not.toContain('useMatrixClient');
+    });
   });
 });

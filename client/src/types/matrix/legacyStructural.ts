@@ -1,11 +1,4 @@
-import type {
-  CreateRoomOptions,
-  IContent,
-  IEventRelation,
-  IMessagesResponse,
-  MatrixEventUnsigned,
-  MatrixRawEvent,
-} from './protocol';
+import type { IContent, IEventRelation, MatrixEventUnsigned, MatrixRawEvent } from './protocol';
 import type { IPushRule } from './pushRules';
 
 const JOIN_RULE = {
@@ -295,38 +288,6 @@ export interface MatrixClientLike {
 
 export interface MatrixHttpLike {
   authedRequest<T>(method: Method, path: string, query?: Record<string, unknown>): Promise<T>;
-}
-
-export interface MatrixClientCommandsLike extends MatrixClientLike {
-  getSafeUserId(): string;
-  createRoom(options: CreateRoomOptions): Promise<{ room_id: string }>;
-  joinRoom(roomIdOrAlias: string): Promise<unknown>;
-  leave(roomId: string): Promise<unknown>;
-  invite(roomId: string, userId: string, reason?: string): Promise<unknown>;
-  kick(roomId: string, userId: string, reason?: string): Promise<unknown>;
-  ban(roomId: string, userId: string, reason?: string): Promise<unknown>;
-  unban(roomId: string, userId: string): Promise<unknown>;
-  getIgnoredUsers(): string[];
-  setIgnoredUsers(userIds: string[]): Promise<unknown>;
-  sendStateEvent(
-    roomId: string,
-    eventType: string,
-    content: MatrixContent,
-    stateKey?: string
-  ): Promise<unknown>;
-  timestampToEvent(
-    roomId: string,
-    timestamp: number,
-    direction: EventTimelineDirection
-  ): Promise<{ event_id: string }>;
-  createMessagesRequest(
-    roomId: string,
-    fromToken: string | null,
-    limit: number,
-    direction: EventTimelineDirection,
-    timelineFilter?: unknown
-  ): Promise<IMessagesResponse>;
-  readonly http: MatrixHttpLike;
 }
 
 export type TimelineEventHandler = (

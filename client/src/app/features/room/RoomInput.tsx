@@ -28,8 +28,10 @@ import {
   toRem,
 } from 'folds';
 
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { useCore } from '../../hooks/useCore';
+import { useCoreRoom } from '../../hooks/useCoreRoom';
+import { useCoreSession } from '../../hooks/useCoreSession';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
 import {
   CustomEditor,
   Toolbar,
@@ -56,7 +58,7 @@ import {
 } from '../../components/editor';
 import { EmojiBoard, EmojiBoardTab } from '../../components/emoji-board';
 import { UseStateProvider } from '../../components/UseStateProvider';
-import { TUploadContent, encryptFile, getImageInfo, getMxIdLocalPart } from '../../utils/matrix';
+import { TUploadContent, encryptFile, getImageInfo } from '../../utils/matrix';
 import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';
 import { useTypingStatusUpdater } from '../../hooks/useTypingStatusUpdater';
 import { useFilePicker } from '../../hooks/useFilePicker';
@@ -97,7 +99,8 @@ import {
   getImageMsgContent,
   getVideoMsgContent,
 } from './msgContent';
-import { getMemberDisplayName, getMentionContent, trimReplyFromBody } from '../../utils/room';
+import { getMentionContent, trimReplyFromBody } from '../../utils/room';
+import { addReplyMention, resolveReplyDisplayName } from './roomInputModel';
 import { CommandAutocomplete } from './CommandAutocomplete';
 import { BotCommandAutocomplete } from '../ds-task-bot/BotCommandAutocomplete';
 import { getBotCommandChipQuery } from '../ds-task-bot/botCommandQuery';
@@ -117,38 +120,39 @@ import { useTheme } from '../../hooks/useTheme';
 import { useRoomCreatorsTag } from '../../hooks/useRoomCreatorsTag';
 import { usePowerLevelTags } from '../../hooks/usePowerLevelTags';
 import { useComposingCheck } from '../../hooks/useComposingCheck';
-import { EventType, RelationType, type RoomLike } from '../../../types/matrix/legacyStructural';
+import { EventType, RelationType } from '../../../types/matrix/legacyStructural';
 import { MsgType, type IContent } from '../../../types/matrix/protocol';
 
 interface RoomInputProps {
   editor: Editor;
   fileDropContainerRef: RefObject<HTMLElement>;
   roomId: string;
-  room: RoomLike;
 }
 export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
-  ({ editor, fileDropContainerRef, roomId, room }, ref) => {
-    const mx = useMatrixClient();
+  ({ editor, fileDropContainerRef, roomId }, ref) => {
     const core = useCore();
+    const session = useCoreSession();
+    const coreRoom = useCoreRoom(roomId);
+    const roomMembers = useRoomMembers(roomId);
     const useAuthentication = useMediaAuthentication();
     const [enterForNewline] = useSetting(settingsAtom, 'enterForNewline');
     const [isMarkdown] = useSetting(settingsAtom, 'isMarkdown');
     const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
     const [legacyUsernameColor] = useSetting(settingsAtom, 'legacyUsernameColor');
     const direct = useIsDirectRoom();
-    const commands = useCommands(mx, room, core);
+    const commands = useCommands(core, roomId);
     const emojiBtnRef = useRef<HTMLButtonElement>(null);
     const roomToParents = useAtomValue(roomToParentsAtom);
     const powerLevels = usePowerLevelsContext();
-    const creators = useRoomCreators(room);
+    const creators = useRoomCreators({ roomId });
 
     const [msgDraft, setMsgDraft] = useAtom(roomIdToMsgDraftAtomFamily(roomId));
     const [replyDraft, setReplyDraft] = useAtom(roomIdToReplyDraftAtomFamily(roomId));
     const replyUserID = replyDraft?.userId;
 
-    const powerLevelTags = usePowerLevelTags(room, powerLevels);
+    const powerLevelTags = usePowerLevelTags({ roomId }, powerLevels);
     const creatorsTag = useRoomCreatorsTag();
-    const getMemberPowerTag = useGetMemberPowerTag(room, creators, powerLevels);
+    const getMemberPowerTag = useGetMemberPowerTag({ roomId }, creators, powerLevels);
     const theme = useTheme();
     const accessibleTagColors = useAccessiblePowerTagColors(
       theme.kind,
@@ -185,7 +189,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         const safeFiles = files.map(safeFile);
         const fileItems: TUploadItem[] = [];
 
-        if (room.hasEncryptionStateEvent()) {
+        if (coreRoom?.encrypted === true) {
           const encryptFiles = fulfilledPromiseSettledResult(
             await Promise.allSettled(safeFiles.map((f) => encryptFile(f)))
           );
@@ -214,7 +218,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
           item: fileItems,
         });
       },
-      [setSelectedFiles, room]
+      [setSelectedFiles, coreRoom?.encrypted]
     );
     const pickFile = useFilePicker(handleFiles, true);
     const handlePaste = useFilePasteHandler(handleFiles);
@@ -356,16 +360,14 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
 
       const body = plainText;
       const formattedBody = customHtml;
-      const mentionData = getMentions(mx.getUserId(), editor);
+      const mentionData = getMentions(session?.userId ?? null, editor);
 
       const content: IContent = {
         msgtype: msgType,
         body,
       };
 
-      if (replyDraft && replyDraft.userId !== mx.getUserId()) {
-        mentionData.users.add(replyDraft.userId);
-      }
+      addReplyMention(mentionData, replyDraft?.userId, session?.userId ?? null);
 
       const mMentions = getMentionContent(Array.from(mentionData.users), mentionData.room);
       content['m.mentions'] = mMentions;
@@ -393,7 +395,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
       sendTypingStatus(false);
     }, [
       core,
-      mx,
+      session?.userId,
       roomId,
       editor,
       replyDraft,
@@ -538,7 +540,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
               >
                 <Icon size="600" src={Icons.File} />
                 <Text size="H4" align="Center">
-                  {`Drop Files in "${room?.name || 'Room'}"`}
+                  {`Drop Files in "${coreRoom?.name || 'Room'}"`}
                 </Text>
                 <Text align="Center">Drag and drop files here or click for selection dialog</Text>
               </Box>
@@ -614,11 +616,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
                       userColor={replyUsernameColor}
                       username={
                         <Text size="T300" truncate>
-                          <b>
-                            {getMemberDisplayName(room, replyDraft.userId) ??
-                              getMxIdLocalPart(replyDraft.userId) ??
-                              replyDraft.userId}
-                          </b>
+                          <b>{resolveReplyDisplayName(roomMembers, replyDraft.userId)}</b>
                         </Text>
                       }
                     >

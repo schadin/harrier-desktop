@@ -20,7 +20,6 @@ import { SequenceCard } from '../../../components/sequence-card';
 import { TextViewerContent } from '../../../components/text-viewer';
 import { useStateEvent } from '../../../hooks/useStateEvent';
 import { useRoomId } from '../../../hooks/useRoom';
-import { StateEvent } from '../../../../types/matrix/room';
 import { useCoreSession } from '../../../hooks/useCoreSession';
 import { useCore } from '../../../hooks/useCore';
 import { sendRoomState } from '../../../hooks/useCoreRoomState';
@@ -249,7 +248,7 @@ export type StateEventEditorProps = StateEventInfo & {
 export function StateEventEditor({ type, stateKey, requestClose }: StateEventEditorProps) {
   const session = useCoreSession();
   const roomId = useRoomId();
-  const stateEvent = useStateEvent({ roomId }, type as unknown as StateEvent, stateKey);
+  const stateEvent = useStateEvent({ roomId }, type, stateKey);
   const [editContent, setEditContent] = useState<object>();
   const powerLevels = usePowerLevels({ roomId });
   const creators = useRoomCreators({ roomId });
