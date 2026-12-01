@@ -1,8 +1,26 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
   BackupModule,
+  CallWidgetDelayedSendResult,
+  CallWidgetDriverPort,
+  CallWidgetErrorView,
+  CallWidgetFeedItem,
+  CallWidgetFeedView,
+  CallWidgetLaunch,
+  CallWidgetMatrixErrorView,
+  CallWidgetOpenIdUpdate,
+  CallWidgetRelationsView,
+  CallWidgetRoomEventView,
+  CallWidgetSendResult,
+  CallWidgetSession,
+  CallWidgetTheme,
+  CallWidgetToDeviceEventView,
+  CallWidgetUserDirectoryView,
+  CallWidgetUserView,
+  CallWidgetView,
   CallsModule,
   CoreCapabilities,
+  CoreError,
   CoreResult,
   CryptoModule,
   EventId,
@@ -215,10 +233,80 @@ describe('public contract consumer', () => {
     expectTypeOf<CallsModule['dismissIncoming']>().toEqualTypeOf<
       (refEventId: string) => Promise<CoreResult<void>>
     >();
-    expectTypeOf<keyof CallsModule>().toEqualTypeOf<
-      'active' | 'incoming' | 'session' | 'decline' | 'dismissIncoming'
-    >();
     expectTypeOf<HarrierCore['calls']>().toEqualTypeOf<CallsModule | undefined>();
+  });
+
+  it('exposes widget session/port/feed views without SDK or widget-api types', () => {
+    expectTypeOf<CallWidgetTheme>().toEqualTypeOf<'light' | 'dark'>();
+    expectTypeOf<CallWidgetLaunch>().toEqualTypeOf<{
+      readonly roomId: string;
+      readonly video: boolean;
+      readonly theme: CallWidgetTheme;
+      readonly entryUrl: string;
+    }>();
+    expectTypeOf<CallWidgetView['id']>().toEqualTypeOf<string>();
+    expectTypeOf<CallWidgetView['name']>().toEqualTypeOf<'Call'>();
+    expectTypeOf<CallWidgetView['type']>().toEqualTypeOf<'m.call'>();
+    expectTypeOf<CallWidgetView['waitForIframeLoad']>().toEqualTypeOf<false>();
+    expectTypeOf<CallWidgetFeedItem['kind']>().toEqualTypeOf<'timeline' | 'state' | 'to-device'>();
+    expectTypeOf<CallWidgetFeedView['readMarkers']>().toEqualTypeOf<
+      Readonly<Record<string, string>>
+    >();
+    expectTypeOf<CallWidgetSession['feed']>().toEqualTypeOf<
+      import('./snapshot').SnapshotStore<CallWidgetFeedView>
+    >();
+    expectTypeOf<CallWidgetSession['driver']>().toEqualTypeOf<CallWidgetDriverPort>();
+    expectTypeOf<CallWidgetSession['acknowledgeFeed']>().toEqualTypeOf<
+      (keys: readonly string[]) => void
+    >();
+    expectTypeOf<CallWidgetSession['dispose']>().toEqualTypeOf<() => void>();
+    expectTypeOf<CallsModule['openWidget']>().toEqualTypeOf<
+      (input: CallWidgetLaunch) => CoreResult<CallWidgetSession>
+    >();
+    expectTypeOf<keyof CallsModule>().toEqualTypeOf<
+      'active' | 'incoming' | 'session' | 'openWidget' | 'decline' | 'dismissIncoming'
+    >();
+    expectTypeOf<CallWidgetDriverPort['getKnownRooms']>().toEqualTypeOf<
+      () => CoreResult<readonly string[]>
+    >();
+    expectTypeOf<CallWidgetDriverPort['processError']>().toEqualTypeOf<
+      (error: CoreError) => CallWidgetErrorView | undefined
+    >();
+    expectTypeOf<
+      'navigate' extends keyof CallWidgetDriverPort ? true : false
+    >().toEqualTypeOf<false>();
+    expectTypeOf<
+      'getTurnServers' extends keyof CallWidgetDriverPort ? true : false
+    >().toEqualTypeOf<false>();
+    expectTypeOf<
+      'readRoomEvents' extends keyof CallWidgetDriverPort ? true : false
+    >().toEqualTypeOf<false>();
+    expectTypeOf<
+      'readStateEvents' extends keyof CallWidgetDriverPort ? true : false
+    >().toEqualTypeOf<false>();
+    expectTypeOf<CallWidgetSendResult>().toEqualTypeOf<{
+      readonly roomId: string;
+      readonly eventId: string;
+    }>();
+    expectTypeOf<CallWidgetDelayedSendResult>().toEqualTypeOf<{
+      readonly roomId: string;
+      readonly delayId: string;
+    }>();
+    expectTypeOf<CallWidgetRelationsView['chunk']>().toEqualTypeOf<
+      readonly CallWidgetRoomEventView[]
+    >();
+    expectTypeOf<CallWidgetUserDirectoryView['results']>().toEqualTypeOf<
+      readonly CallWidgetUserView[]
+    >();
+    expectTypeOf<CallWidgetOpenIdUpdate['state']>().toEqualTypeOf<
+      'allowed' | 'blocked' | 'request'
+    >();
+    expectTypeOf<CallWidgetMatrixErrorView['httpStatus']>().toEqualTypeOf<number>();
+    expectTypeOf<CallWidgetToDeviceEventView>().toEqualTypeOf<{
+      readonly sender: string;
+      readonly type: string;
+      readonly content: { [key: string]: import('./views').JsonValue };
+    }>();
   });
 });
 

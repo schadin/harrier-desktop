@@ -7,9 +7,12 @@ import {
 } from 'matrix-js-sdk/lib/matrixrtc/MatrixRTCSession';
 import { MatrixRTCSessionManagerEvents } from 'matrix-js-sdk/lib/matrixrtc/MatrixRTCSessionManager';
 import {
+  CoreError,
   createSnapshotStore,
   getRoomPermissionsAPI,
   type CallView,
+  type CallWidgetLaunch,
+  type CallWidgetSession,
   type CoreResult,
   type EventId,
   type IncomingCallView,
@@ -18,9 +21,13 @@ import {
   type SnapshotStore,
 } from '@harrier/core';
 import { normalizeMatrixError } from '../error';
+import { MatrixCallWidgetDriverPort } from './CallWidgetDriver';
+import { createCallWidgetSession } from './widgetFeed';
+import { buildCallWidget } from './widgetUrl';
 
 export type CallsControllerHooks = {
   isLifecycleActive: () => boolean;
+  getLifecycleEpoch: () => number;
   buildPowerLevels: (roomId: string) => IPowerLevels;
   buildCreators: (roomId: string) => readonly string[];
 };
@@ -30,6 +37,7 @@ export type CallsController = {
     readonly active: SnapshotStore<readonly CallView[]>;
     readonly incoming: SnapshotStore<IncomingCallView | null>;
     session(roomId: RoomId): SnapshotStore<CallView | null>;
+    openWidget(input: CallWidgetLaunch): CoreResult<CallWidgetSession>;
     decline(roomId: RoomId, refEventId: EventId): Promise<CoreResult<void>>;
     dismissIncoming(refEventId: EventId): Promise<CoreResult<void>>;
   };
@@ -57,6 +65,7 @@ export function createCallsController(
   const incomingStore = createSnapshotStore<IncomingCallView | null>(null);
   const sessionStores = new Map<string, ReturnType<typeof createSnapshotStore<CallView | null>>>();
   const trackedSessions = new Map<string, TrackedSession>();
+  const widgetSessions = new Set<CallWidgetSession>();
 
   let active = false;
   let generation = 0;
@@ -393,6 +402,14 @@ export function createCallsController(
   const deactivate = () => {
     generation += 1;
     active = false;
+    [...widgetSessions].forEach((session) => {
+      try {
+        session.dispose();
+      } catch {
+        // ignore
+      }
+    });
+    widgetSessions.clear();
     detachListeners();
     [...trackedSessions.keys()].forEach((roomId) => untrackSession(roomId));
     trackedSessions.clear();
@@ -432,6 +449,42 @@ export function createCallsController(
         store.publish(buildCallView(roomId, session));
       }
       return store;
+    },
+    openWidget(input: CallWidgetLaunch): CoreResult<CallWidgetSession> {
+      if (!active || !hooks.isLifecycleActive()) {
+        return {
+          ok: false,
+          error: new CoreError('invalid-request', 'Calls are not active'),
+        };
+      }
+      const widgetResult = buildCallWidget(client, input);
+      if (!widgetResult.ok) return widgetResult;
+
+      let session: CallWidgetSession | undefined;
+      try {
+        const driver = new MatrixCallWidgetDriverPort(client, input.roomId);
+        session = createCallWidgetSession(client, input.roomId, widgetResult.value, driver, {
+          isLifecycleActive: hooks.isLifecycleActive,
+          getLifecycleEpoch: hooks.getLifecycleEpoch,
+        });
+        const baseDispose = session.dispose.bind(session);
+        session = {
+          ...session,
+          dispose: () => {
+            widgetSessions.delete(session!);
+            baseDispose();
+          },
+        };
+        widgetSessions.add(session);
+        return { ok: true, value: session };
+      } catch (cause) {
+        try {
+          session?.dispose();
+        } catch {
+          // ignore
+        }
+        return { ok: false, error: normalizeMatrixError(cause) };
+      }
     },
     async decline(roomId: RoomId, refEventId: EventId): Promise<CoreResult<void>> {
       try {

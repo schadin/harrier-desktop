@@ -9,18 +9,14 @@ import {
   type HarrierCore,
   type IPowerLevels,
   type JsonObject,
-  type JsonValue,
   type MemberView,
   type Membership,
   type MessageAttachmentKind,
   type MessageAttachmentView,
   type MatrixEventView,
-  type TimelineEventSourceView,
   type TimelineRelationView,
   type TimelineSourceView,
   type ReactionEventView,
-  type DecryptionFailureCode,
-  type DecryptionFailureReason,
   type NotificationMode,
   type NotificationView,
   type NotificationPreferencesView,
@@ -120,6 +116,14 @@ import { createCallsController } from './call/calls';
 import { registerMatrixClient } from './legacy';
 import { normalizeMatrixError } from './error';
 import {
+  decryptionFailureCode,
+  decryptionFailureReason,
+  effectiveContentOf,
+  toEventSource,
+  toMatrixEventView,
+} from './eventView';
+import { isPlainRecord, numberOrUndefined, stringOrUndefined, toPlainJsonObject } from './plain';
+import {
   resolveMatrixJsSecretStorage,
   revokeMatrixJsSecretStorageCallbacks,
   type SecretStorageKeyStore,
@@ -181,43 +185,7 @@ const toSummary = (
   };
 };
 
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
-
-const toPlainJson = (value: unknown, seen = new WeakSet<object>()): JsonValue | undefined => {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== 'object' || value === null || seen.has(value)) return undefined;
-  seen.add(value);
-  try {
-    if (Array.isArray(value)) {
-      return value.map((item) => toPlainJson(item, seen) ?? null);
-    }
-    if (!isPlainRecord(value)) return undefined;
-    const result: JsonObject = {};
-    Object.entries(value).forEach(([key, item]) => {
-      const plain = toPlainJson(item, seen);
-      if (plain === undefined) return;
-      Object.defineProperty(result, key, {
-        value: plain,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    });
-    return result;
-  } finally {
-    seen.delete(value);
-  }
-};
-
-const toPlainJsonObject = (value: unknown): JsonObject => {
-  const plain = toPlainJson(value);
-  return typeof plain === 'object' && plain !== null && !Array.isArray(plain) ? plain : {};
-};
+// plain JSON helpers imported from ./plain
 
 const firstLinkedTimeline = (timeline: EventTimeline): EventTimeline => {
   let first = timeline;
@@ -272,11 +240,7 @@ const previewText = (body: string): string => {
   return cleaned.length <= 100 ? cleaned : `${cleaned.slice(0, 100).trimEnd()}…`;
 };
 
-const stringOrUndefined = (value: unknown): string | undefined =>
-  typeof value === 'string' ? value : undefined;
-
-const numberOrUndefined = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+// stringOrUndefined/numberOrUndefined imported from ./plain
 
 const toThreepidViews = (value: unknown): readonly ThreepidView[] => {
   if (!Array.isArray(value)) return [];
@@ -411,97 +375,7 @@ const dmUserIdOf = (room: Room): string => {
 const isReaction = (event: MatrixEvent): boolean =>
   event.getType() === 'm.reaction' || event.getWireType() === 'm.reaction';
 
-const DECRYPTION_FAILURE_CODES: readonly DecryptionFailureCode[] = [
-  'MEGOLM_UNKNOWN_INBOUND_SESSION_ID',
-  'MEGOLM_KEY_WITHHELD',
-  'MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE',
-  'OLM_UNKNOWN_MESSAGE_INDEX',
-  'HISTORICAL_MESSAGE_NO_KEY_BACKUP',
-  'HISTORICAL_MESSAGE_BACKUP_UNCONFIGURED',
-  'HISTORICAL_MESSAGE_WORKING_BACKUP',
-  'HISTORICAL_MESSAGE_USER_NOT_JOINED',
-  'SENDER_IDENTITY_PREVIOUSLY_VERIFIED',
-  'UNSIGNED_SENDER_DEVICE',
-  'UNKNOWN_SENDER_DEVICE',
-  'UNKNOWN_ERROR',
-];
-
-const decryptionFailureCode = (event: MatrixEvent): DecryptionFailureCode | undefined => {
-  const code = event.decryptionFailureReason;
-  return code && DECRYPTION_FAILURE_CODES.includes(code as DecryptionFailureCode)
-    ? (code as DecryptionFailureCode)
-    : undefined;
-};
-
-const decryptionFailureReason = (
-  event: MatrixEvent,
-  content: JsonObject
-): DecryptionFailureReason | undefined => {
-  const code = decryptionFailureCode(event);
-  if (code === 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID') return 'missing-keys';
-  if (code === 'UNSIGNED_SENDER_DEVICE' || code === 'UNKNOWN_SENDER_DEVICE')
-    return 'unknown-device';
-  if (code) return 'unknown';
-  return content.msgtype === 'm.bad.encrypted' ? 'missing-keys' : undefined;
-};
-
-const toMatrixEventView = (event: MatrixEvent): MatrixEventView => {
-  const raw = event.event;
-  const originServerTs = numberOrUndefined(raw.origin_server_ts);
-  return {
-    event_id: event.getId() ?? '',
-    ...(typeof raw.room_id === 'string' ? { room_id: raw.room_id } : {}),
-    sender: event.getSender() ?? '',
-    type: event.getWireType(),
-    content: toPlainJsonObject(raw.content),
-    ...(originServerTs !== undefined ? { origin_server_ts: originServerTs } : {}),
-    ...(typeof raw.state_key === 'string' ? { state_key: raw.state_key } : {}),
-    ...(raw.unsigned !== undefined ? { unsigned: toPlainJsonObject(raw.unsigned) } : {}),
-  };
-};
-
-const originalContentOf = (event: MatrixEvent): JsonObject =>
-  toPlainJsonObject(event.getOriginalContent());
-
-const editContentOf = (edit: MatrixEvent): JsonObject =>
-  toPlainJsonObject(edit.getOriginalContent<{ 'm.new_content'?: unknown }>()['m.new_content']);
-
-const ENCRYPTED_CONTENT_FIELDS = new Set([
-  'algorithm',
-  'ciphertext',
-  'device_id',
-  'sender_key',
-  'session_id',
-]);
-
-const effectiveContentOf = (event: MatrixEvent, edit?: MatrixEvent): JsonObject => {
-  const content = edit ? editContentOf(edit) : originalContentOf(event);
-  if (event.getWireType() !== 'm.room.encrypted') return content;
-  const wireContent = toPlainJsonObject(event.getWireContent());
-  Object.entries(wireContent).forEach(([key, value]) => {
-    if (ENCRYPTED_CONTENT_FIELDS.has(key) || Object.prototype.hasOwnProperty.call(content, key)) {
-      return;
-    }
-    Object.defineProperty(content, key, {
-      value,
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  });
-  return content;
-};
-
-const toEventSource = (event: MatrixEvent, edit?: MatrixEvent): TimelineEventSourceView => ({
-  original: toMatrixEventView(event),
-  effective: toMatrixEventView(
-    new MatrixEvent({
-      ...event.getEffectiveEvent(),
-      type: event.getType(),
-      content: effectiveContentOf(event, edit),
-    })
-  ),
-});
+// event mapping helpers imported from ./eventView
 
 const timelineRelation = (event: MatrixEvent): TimelineRelationView | undefined => {
   const relation = event.getRelation();
@@ -1857,6 +1731,7 @@ export function createMatrixJsCore(
 
   const callsController = createCallsController(client, {
     isLifecycleActive: () => stateLifecycleActive,
+    getLifecycleEpoch: () => lifecycleEpoch,
     buildPowerLevels,
     buildCreators,
   });

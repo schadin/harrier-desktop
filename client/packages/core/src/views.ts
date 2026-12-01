@@ -560,6 +560,118 @@ export type IncomingCallView = {
   readonly refEventId: EventId;
 };
 
+export type CallWidgetTheme = 'light' | 'dark';
+
+export type CallWidgetLaunch = {
+  readonly roomId: RoomId;
+  readonly video: boolean;
+  readonly theme: CallWidgetTheme;
+  /** Query-free absolute URL of the same-origin Element Call entry point. */
+  readonly entryUrl: string;
+};
+
+export type CallWidgetView = {
+  readonly id: string;
+  readonly creatorUserId: UserId;
+  readonly name: 'Call';
+  readonly type: 'm.call';
+  readonly url: string;
+  readonly waitForIframeLoad: false;
+  readonly data: JsonObject;
+};
+
+export type CallWidgetRoomEventView = {
+  readonly eventId: EventId;
+  readonly roomId: RoomId;
+  readonly sender: UserId;
+  readonly type: string;
+  readonly content: JsonObject;
+  readonly timestamp: Timestamp;
+  readonly stateKey?: string;
+  readonly unsigned?: JsonObject;
+};
+
+export type CallWidgetToDeviceEventView = {
+  readonly sender: UserId;
+  readonly type: string;
+  readonly content: JsonObject;
+};
+
+export type CallWidgetFeedItem =
+  | {
+      readonly key: string;
+      readonly kind: 'timeline';
+      readonly event: CallWidgetRoomEventView;
+      readonly encrypted: boolean;
+      readonly decryption: 'clear' | 'decrypted';
+      readonly membership?: Membership;
+    }
+  | {
+      readonly key: string;
+      readonly kind: 'state';
+      readonly event: CallWidgetRoomEventView;
+      readonly membership?: Membership;
+    }
+  | {
+      readonly key: string;
+      readonly kind: 'to-device';
+      readonly event: CallWidgetToDeviceEventView;
+      readonly encrypted: boolean;
+      readonly decryption: 'clear' | 'decrypted';
+    };
+
+export type CallWidgetFeedView = {
+  readonly items: readonly CallWidgetFeedItem[];
+  /** Current per-room marker; seeded from the last live event when the widget opens. */
+  readonly readMarkers: Readonly<Record<RoomId, EventId>>;
+};
+
+export type CallWidgetSendResult = {
+  readonly roomId: RoomId;
+  readonly eventId: EventId;
+};
+
+export type CallWidgetDelayedSendResult = {
+  readonly roomId: RoomId;
+  readonly delayId: string;
+};
+
+export type CallWidgetRelationsView = {
+  readonly chunk: readonly CallWidgetRoomEventView[];
+  readonly nextBatch?: string;
+  readonly prevBatch?: string;
+};
+
+export type CallWidgetUserView = {
+  readonly userId: UserId;
+  readonly displayName?: string;
+  readonly avatarUrl?: string;
+};
+
+export type CallWidgetUserDirectoryView = {
+  readonly limited: boolean;
+  readonly results: readonly CallWidgetUserView[];
+};
+
+export type CallWidgetOpenIdUpdate = {
+  readonly state: 'allowed' | 'blocked' | 'request';
+  readonly accessToken?: string;
+  readonly expiresIn?: number;
+  readonly matrixServerName?: string;
+  readonly tokenType?: string;
+};
+
+export type CallWidgetMatrixErrorView = {
+  readonly httpStatus: number;
+  readonly httpHeaders: Readonly<Record<string, string>>;
+  readonly url: string;
+  readonly response: JsonObject;
+};
+
+export type CallWidgetErrorView = {
+  readonly matrixApiError?: CallWidgetMatrixErrorView;
+};
+
 export type DeviceTrust = 'unknown' | 'unverified' | 'verified' | 'unsupported';
 
 export type DeviceView = {

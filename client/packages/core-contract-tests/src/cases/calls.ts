@@ -786,4 +786,52 @@ export const callsCases = [
       await harness.dispose(core);
     }
   }),
+
+  contractTest('openWidget builds widget URL with preserved semantics', async (harness) => {
+    const core = await harness.create();
+    try {
+      await harness.applySyncFixture({
+        rooms: [
+          {
+            roomId: '!room:example.org',
+            membership: 'join',
+            name: 'Room',
+            direct: true,
+            callMemberships: [],
+          },
+        ],
+      });
+      await waitFor(() => {
+        expect(core.calls?.session('!room:example.org').getSnapshot().value).not.toBeNull();
+      });
+
+      const result = core.calls!.openWidget({
+        roomId: '!room:example.org',
+        video: true,
+        theme: 'dark',
+        entryUrl: 'https://app.example/call/',
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const session = result.value;
+      expect(session.widget.id).toBe('call-embed');
+      expect(session.widget.name).toBe('Call');
+      expect(session.widget.type).toBe('m.call');
+      expect(session.widget.waitForIframeLoad).toBe(false);
+      const url = new URL(session.widget.url);
+      expect(url.searchParams.get('widgetId')).toBe('call-embed');
+      expect(url.searchParams.get('roomId')).toBe('!room:example.org');
+      expect(url.searchParams.get('intent')).toBe('start_call_dm');
+      expect(url.searchParams.get('theme')).toBe('dark');
+      expect(url.searchParams.get('sendNotificationType')).toBe('ring');
+      expect(url.searchParams.get('skipLobby')).toBe('true');
+      expect(url.searchParams.get('confineToRoom')).toBe('true');
+      expect(url.searchParams.get('appPrompt')).toBe('false');
+      expect(url.searchParams.get('lang')).toBe('en-EN');
+      expect(url.searchParams.get('header')).toBe('none');
+      session.dispose();
+    } finally {
+      await harness.dispose(core);
+    }
+  }),
 ];

@@ -24,6 +24,16 @@ import type {
   BackupStatusView,
   BackupProgressView,
   CallView,
+  CallWidgetDelayedSendResult,
+  CallWidgetErrorView,
+  CallWidgetFeedView,
+  CallWidgetLaunch,
+  CallWidgetOpenIdUpdate,
+  CallWidgetRelationsView,
+  CallWidgetRoomEventView,
+  CallWidgetSendResult,
+  CallWidgetUserDirectoryView,
+  CallWidgetView,
   IncomingCallView,
   CapabilitiesView,
   AuthMetadataView,
@@ -356,10 +366,91 @@ export type NotificationsModule = {
   ): Promise<CoreResult<NotificationPageView>>;
 };
 
+export type CallWidgetDriverPort = {
+  validateCapabilities(requested: ReadonlySet<string>): Promise<CoreResult<Set<string>>>;
+
+  sendEvent(
+    eventType: string,
+    content: JsonObject,
+    stateKey?: string | null,
+    targetRoomId?: string | null
+  ): Promise<CoreResult<CallWidgetSendResult>>;
+
+  sendDelayedEvent(
+    delay: number | null,
+    parentDelayId: string | null,
+    eventType: string,
+    content: JsonObject,
+    stateKey?: string | null,
+    targetRoomId?: string | null
+  ): Promise<CoreResult<CallWidgetDelayedSendResult>>;
+
+  cancelScheduledDelayedEvent(delayId: string): Promise<CoreResult<void>>;
+  restartScheduledDelayedEvent(delayId: string): Promise<CoreResult<void>>;
+  sendScheduledDelayedEvent(delayId: string): Promise<CoreResult<void>>;
+
+  sendToDevice(
+    eventType: string,
+    encrypted: boolean,
+    contentMap: Readonly<Record<UserId, Readonly<Record<string, JsonObject>>>>
+  ): Promise<CoreResult<void>>;
+
+  readRoomTimeline(
+    roomId: RoomId,
+    eventType: string,
+    msgtype: string | undefined,
+    stateKey: string | undefined,
+    limit: number,
+    since: string | undefined
+  ): Promise<CoreResult<readonly CallWidgetRoomEventView[]>>;
+
+  readRoomState(
+    roomId: RoomId,
+    eventType: string,
+    stateKey: string | undefined
+  ): Promise<CoreResult<readonly CallWidgetRoomEventView[]>>;
+
+  readEventRelations(
+    eventId: EventId,
+    roomId?: RoomId,
+    relationType?: string,
+    eventType?: string,
+    from?: string,
+    to?: string,
+    limit?: number,
+    direction?: 'f' | 'b'
+  ): Promise<CoreResult<CallWidgetRelationsView>>;
+
+  askOpenID(observer: { update(update: CallWidgetOpenIdUpdate): void }): Promise<CoreResult<void>>;
+
+  searchUserDirectory(
+    searchTerm: string,
+    limit?: number
+  ): Promise<CoreResult<CallWidgetUserDirectoryView>>;
+
+  getMediaConfig(): Promise<CoreResult<JsonObject>>;
+  uploadFile(file: XMLHttpRequestBodyInit): Promise<CoreResult<{ readonly contentUri: string }>>;
+  downloadFile(contentUri: string): Promise<CoreResult<{ readonly file: XMLHttpRequestBodyInit }>>;
+  getKnownRooms(): CoreResult<readonly RoomId[]>;
+  processError(error: CoreError): CallWidgetErrorView | undefined;
+};
+
+export type CallWidgetSession = {
+  readonly roomId: RoomId;
+  readonly widget: CallWidgetView;
+  readonly driver: CallWidgetDriverPort;
+  /** Contains only undelivered/pending items; UI acknowledges successful widget feeds. */
+  readonly feed: SnapshotStore<CallWidgetFeedView>;
+  acknowledgeFeed(keys: readonly string[]): void;
+  /** Idempotent; removes exact SDK listeners and closes this feed. */
+  dispose(): void;
+};
+
 export type CallsModule = {
   readonly active: SnapshotStore<readonly CallView[]>;
   readonly incoming: SnapshotStore<IncomingCallView | null>;
   session(roomId: RoomId): SnapshotStore<CallView | null>;
+  openWidget(input: CallWidgetLaunch): CoreResult<CallWidgetSession>;
   decline(roomId: RoomId, refEventId: EventId): Promise<CoreResult<void>>;
   dismissIncoming(refEventId: EventId): Promise<CoreResult<void>>;
 };
