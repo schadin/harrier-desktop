@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AccountDataEvent } from '../../types/matrix/accountData';
 import { StateEvent } from '../../types/matrix/room';
+import * as coreRoomActions from '../utils/coreRoomActions';
 import { rateLimitedActions } from '../utils/matrix';
 import { createCommandRecord, type CommandDependencies } from './commands/createCommandRecord';
 
@@ -546,6 +547,35 @@ describe('account data and state commands on core', () => {
     releaseDirectWrite();
   });
 
+  it('/startdm keeps exe settled when the m.direct write rejects later', async () => {
+    const h = makeHarness();
+    const error = new CoreError('network', 'offline');
+    let releaseDirectWrite: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseDirectWrite = resolve;
+    });
+    const rejectedWrite = gate.then(() => {
+      throw error;
+    });
+    const writeSpy = vi
+      .spyOn(coreRoomActions, 'addRoomIdToMDirect')
+      .mockImplementationOnce(() => rejectedWrite);
+    const deps = makeDeps(h.core);
+    const commands = createCommandRecord(deps);
+
+    try {
+      await expect(commands.startdm!.exe('@alice:example.org')).resolves.toBeUndefined();
+      expect(deps.navigateRoom).toHaveBeenCalledWith('!new-dm:example.org');
+      expect(writeSpy).toHaveBeenCalledTimes(1);
+
+      releaseDirectWrite();
+      await expect(rejectedWrite).rejects.toBe(error);
+      expect(deps.navigateRoom).toHaveBeenCalledTimes(1);
+    } finally {
+      writeSpy.mockRestore();
+    }
+  });
+
   it('/startdm does not write m.direct or navigate when creation fails', async () => {
     const h = makeHarness();
     h.mocks.createDm.mockResolvedValueOnce({
@@ -674,5 +704,63 @@ describe('/delete on core range DTOs', () => {
 
     expect(h.mocks.redactConfirmed.mock.calls.map((call) => call[1])).toEqual(['$1', '$1']);
     expect(h.mocks.eventsRange).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues pagination after an empty page that still has a nextToken', async () => {
+    const h = makeHarness();
+    h.mocks.eventsRange
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { events: [], nextToken: 'p2' },
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { events: [rangeEvent('$p2', '@bob:example.org')] },
+      } as never);
+    const commands = createCommandRecord(makeDeps(h.core));
+
+    await commands.delete!.exe('@bob:example.org -past 1h');
+
+    expect(h.mocks.eventsRange).toHaveBeenCalledTimes(2);
+    expect(h.mocks.eventsRange.mock.calls[1][1]).toEqual({ token: 'p2' });
+    expect(h.mocks.redactConfirmed.mock.calls.map((call) => call[1])).toEqual(['$p2']);
+  });
+
+  it('passes the -r reason to every confirmed redaction', async () => {
+    const h = makeHarness();
+    h.mocks.eventsRange.mockResolvedValueOnce({
+      ok: true,
+      value: { events: [rangeEvent('$1', '@bob:example.org')] },
+    } as never);
+    const commands = createCommandRecord(makeDeps(h.core));
+
+    await commands.delete!.exe('@bob:example.org -past 1h -r spam');
+
+    expect(h.mocks.redactConfirmed).toHaveBeenCalledWith(ROOM_ID, '$1', 'spam');
+  });
+
+  it('uses retryAfterMs instead of the default retry delay', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    h.mocks.eventsRange.mockResolvedValueOnce({
+      ok: true,
+      value: { events: [rangeEvent('$1', '@bob:example.org')] },
+    } as never);
+    h.mocks.redactConfirmed
+      .mockResolvedValueOnce({
+        ok: false,
+        error: new CoreError('rate-limited', 'slow', undefined, 429, undefined, undefined, 50),
+      } as never)
+      .mockResolvedValueOnce(ok('$local'));
+    const commands = createCommandRecord(makeDeps(h.core));
+
+    const running = commands.delete!.exe('@bob:example.org -past 1h');
+    await vi.advanceTimersByTimeAsync(49);
+    expect(h.mocks.redactConfirmed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(100);
+    await running;
+
+    expect(h.mocks.redactConfirmed.mock.calls.map((call) => call[1])).toEqual(['$1', '$1']);
   });
 });

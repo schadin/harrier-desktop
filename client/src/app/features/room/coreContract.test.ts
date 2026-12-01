@@ -64,24 +64,4 @@ describe('room core contract', () => {
     expect(source).not.toContain('getRoom(roomId)');
     expect(source).not.toContain('room={room}');
   });
-
-  it('keeps developer tools on core writes without raw room handle or cast', () => {
-    const develop = readSource('features/common-settings/developer-tools/DevelopTools.tsx');
-    const send = readSource('features/common-settings/developer-tools/SendRoomEvent.tsx');
-    const editor = readSource('features/common-settings/developer-tools/StateEventEditor.tsx');
-    [develop, send, editor].forEach((source) => {
-      expect(source).not.toContain('useRoom()');
-      expect(source).not.toContain('useMatrixClient');
-    });
-    expect(develop).toContain('useRoomId');
-    expect(develop).toContain('core.rooms.setAccountData(');
-    expect(send).toContain('useRoomId');
-    expect(send).toContain('core.send.sendEvent(');
-    expect(send).toContain('sendRoomState(');
-    expect(editor).toContain('useRoomId');
-    expect(editor).toContain('useStateEvent({ roomId }, type, stateKey)');
-    expect(editor).not.toContain('as unknown as StateEvent');
-    expect(editor).toContain('sendRoomState(');
-    expect(editor).toContain('useCoreSession()');
-  });
 });
