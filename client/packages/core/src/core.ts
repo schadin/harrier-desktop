@@ -24,6 +24,7 @@ import type {
   BackupStatusView,
   BackupProgressView,
   CallView,
+  IncomingCallView,
   CapabilitiesView,
   AuthMetadataView,
   ThreepidView,
@@ -357,9 +358,10 @@ export type NotificationsModule = {
 
 export type CallsModule = {
   readonly active: SnapshotStore<readonly CallView[]>;
+  readonly incoming: SnapshotStore<IncomingCallView | null>;
   session(roomId: RoomId): SnapshotStore<CallView | null>;
-  join(roomId: RoomId): Promise<CoreResult<void>>;
-  leave(roomId: RoomId): Promise<CoreResult<void>>;
+  decline(roomId: RoomId, refEventId: EventId): Promise<CoreResult<void>>;
+  dismissIncoming(refEventId: EventId): Promise<CoreResult<void>>;
 };
 
 export type VerificationSetupInput = {

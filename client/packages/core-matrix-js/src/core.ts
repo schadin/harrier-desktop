@@ -56,7 +56,6 @@ import {
   type CapabilitiesView,
   type AuthMetadataView,
   type ThreepidView,
-  type CallView,
   type UnreadCountView,
   type UnreadMapEntry,
   type SessionView,
@@ -116,11 +115,8 @@ import {
 } from 'matrix-js-sdk/lib/crypto-api';
 import type { AuthDict } from 'matrix-js-sdk/lib/interactive-auth';
 import { VerificationMethod } from 'matrix-js-sdk/lib/types';
-import {
-  MatrixRTCSessionEvent,
-  type MatrixRTCSession,
-} from 'matrix-js-sdk/lib/matrixrtc/MatrixRTCSession';
 import { decryptAttachment } from 'browser-encrypt-attachment';
+import { createCallsController } from './call/calls';
 import { registerMatrixClient } from './legacy';
 import { normalizeMatrixError } from './error';
 import {
@@ -1859,6 +1855,13 @@ export function createMatrixJsCore(
     invalidatePendingState();
   };
 
+  const callsController = createCallsController(client, {
+    isLifecycleActive: () => stateLifecycleActive,
+    buildPowerLevels,
+    buildCreators,
+  });
+  callsController.activate();
+
   const buildKnownUsers = (): readonly UserProfileView[] =>
     client.getUsers().map(toUserProfileView);
   const knownUsersStore = createSnapshotStore<readonly UserProfileView[]>(buildKnownUsers());
@@ -2203,6 +2206,7 @@ export function createMatrixJsCore(
       return;
     }
     if (state === SyncState.Stopped) {
+      callsController.deactivate();
       deactivatePendingState();
       clearKnownUsers();
       return;
@@ -2853,24 +2857,6 @@ export function createMatrixJsCore(
     }
   };
 
-  const callsStore = createSnapshotStore<readonly CallView[]>([]);
-  const callSessionStores = new Map<string, WritableSnapshotStore<CallView | null>>();
-  const callSessions = new Map<string, MatrixRTCSession>();
-  const buildCallView = (roomId: string, session?: MatrixRTCSession): CallView | null =>
-    session
-      ? {
-          roomId,
-          participants: session.memberships.map((membership) => ({
-            userId: membership.userId,
-            deviceId: membership.deviceId,
-            memberId: membership.memberId,
-            ...(membership.callIntent ? { callIntent: membership.callIntent } : {}),
-          })),
-        }
-      : null;
-  const refreshCallSession = (roomId: string) => {
-    callSessionStores.get(roomId)?.publish(buildCallView(roomId, callSessions.get(roomId)));
-  };
   const mediaConfigStore = createSnapshotStore<MediaConfigView>({});
   const mediaAuthenticatedStore = createSnapshotStore(false);
   const refreshMediaConfig = async (): Promise<CoreResult<void>> => {
@@ -3361,6 +3347,7 @@ export function createMatrixJsCore(
   const loggedOutListeners = new Set<() => void>();
   client.on(HttpApiEvent.SessionLoggedOut, () => {
     cancelActiveSetup();
+    callsController.deactivate();
     deactivatePendingState();
     clearKnownUsers();
     invalidateSecretStorage();
@@ -3437,12 +3424,15 @@ export function createMatrixJsCore(
       async start(): Promise<CoreResult<void>> {
         try {
           activatePendingState();
+          callsController.activate();
           syncStore.publish({ phase: 'syncing' });
           client.setSyncPresence(SetPresence.Online);
           await client.startClient({ lazyLoadMembers: true, threadSupport: true });
           publishKnownUsers();
+          callsController.reconcileAll();
           return { ok: true, value: undefined };
         } catch (error) {
+          callsController.deactivate();
           deactivatePendingState();
           const normalized = normalizeMatrixError(error);
           syncStore.publish({ phase: 'error', error: normalized.message });
@@ -3452,12 +3442,15 @@ export function createMatrixJsCore(
       async retrySync() {
         try {
           activatePendingState();
+          callsController.activate();
           if (client.clientRunning) client.retryImmediately();
           else await client.startClient({ lazyLoadMembers: true, threadSupport: true });
           publishKnownUsers();
+          callsController.reconcileAll();
           syncStore.publish({ phase: 'syncing' });
           return { ok: true, value: undefined };
         } catch (error) {
+          callsController.deactivate();
           deactivatePendingState();
           const normalized = normalizeMatrixError(error);
           syncStore.publish({ phase: 'error', error: normalized.message });
@@ -3470,12 +3463,14 @@ export function createMatrixJsCore(
       },
       async stop() {
         cancelActiveSetup();
+        callsController.deactivate();
         deactivatePendingState();
         clearKnownUsers();
         client.stopClient();
         syncStore.publish({ phase: 'stopped' });
       },
       async logout(): Promise<CoreResult<void>> {
+        callsController.deactivate();
         cancelActiveSetup();
         deactivatePendingState();
         clearKnownUsers();
@@ -3497,6 +3492,7 @@ export function createMatrixJsCore(
         return { ok: true, value: undefined };
       },
       async clearCache() {
+        callsController.deactivate();
         cancelActiveSetup();
         deactivatePendingState();
         clearKnownUsers();
@@ -4549,39 +4545,7 @@ export function createMatrixJsCore(
         }
       },
     },
-    calls: {
-      active: callsStore,
-      session(roomId) {
-        const existing = callSessionStores.get(roomId);
-        if (existing) return existing;
-        const room = client.getRoom(roomId);
-        const session = room ? client.matrixRTC.getRoomSession(room) : undefined;
-        if (session) {
-          callSessions.set(roomId, session);
-          session.on(MatrixRTCSessionEvent.MembershipsChanged, () => refreshCallSession(roomId));
-        }
-        const store = createSnapshotStore(buildCallView(roomId, session));
-        callSessionStores.set(roomId, store);
-        return store;
-      },
-      async join(roomId) {
-        const userId = client.getSafeUserId();
-        const deviceId = client.getDeviceId() ?? undefined;
-        const call: CallView = {
-          roomId,
-          participants: [{ userId, ...(deviceId ? { deviceId } : {}) }],
-        };
-        callsStore.publish([
-          ...callsStore.getSnapshot().value.filter((item) => item.roomId !== roomId),
-          call,
-        ]);
-        return { ok: true, value: undefined };
-      },
-      async leave(roomId) {
-        callsStore.publish(callsStore.getSnapshot().value.filter((item) => item.roomId !== roomId));
-        return { ok: true, value: undefined };
-      },
-    },
+    calls: callsController.calls,
     notifications: {
       preferences: notificationPreferencesStore,
       pushRules: pushRulesStore,

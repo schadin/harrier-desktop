@@ -18,6 +18,7 @@ import {
   timelineCases,
   timelineObservabilityCases,
   verificationSetupCases,
+  type ContractSentEvent,
   type CoreContractHarness,
 } from '@harrier/core-contract-tests';
 import { createMatrixJsCore } from '../core';
@@ -77,6 +78,18 @@ const matrixJsHarness: CoreContractHarness = {
   getCalls() {
     if (!driver) throw new Error('create() must run before getCalls()');
     return driver.getCalls();
+  },
+  async emitRTCNotification(input) {
+    if (!driver) throw new Error('create() must run before emitRTCNotification()');
+    return driver.emitRTCNotification(input);
+  },
+  async resolveRTCNotificationDecryption(eventId, outcome) {
+    if (!driver) throw new Error('create() must run before resolveRTCNotificationDecryption()');
+    await driver.resolveRTCNotificationDecryption(eventId, outcome);
+  },
+  sentEvents() {
+    if (!driver) throw new Error('create() must run before sentEvents()');
+    return driver.sentEvents() as readonly ContractSentEvent[];
   },
   async dispose(core) {
     await core.auth.stop();

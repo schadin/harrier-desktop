@@ -548,6 +548,18 @@ export type CallView = {
   readonly participants: readonly CallParticipantView[];
 };
 
+export type RTCNotificationTypeView = 'ring' | 'notification';
+
+export type IncomingCallView = {
+  readonly roomId: RoomId;
+  readonly sender: UserId;
+  readonly senderTs: Timestamp;
+  readonly lifetime: number;
+  readonly intent?: string;
+  readonly notificationType: RTCNotificationTypeView;
+  readonly refEventId: EventId;
+};
+
 export type DeviceTrust = 'unknown' | 'unverified' | 'verified' | 'unsupported';
 
 export type DeviceView = {

@@ -56,6 +56,13 @@ export type SyncFixtureReceipt = {
   readonly userId: string;
 };
 
+export type ContractCallMembership = {
+  readonly userId: string;
+  readonly deviceId?: string;
+  readonly memberId?: string;
+  readonly callIntent?: string;
+};
+
 export type SyncFixtureRoom = {
   readonly roomId: string;
   readonly membership: 'join' | 'invite' | 'leave';
@@ -114,6 +121,7 @@ export type SyncFixtureRoom = {
     readonly membership?: 'join' | 'invite' | 'leave';
     readonly avatarUrl?: string;
   }[];
+  readonly callMemberships?: readonly ContractCallMembership[];
 };
 
 export type SyncFixturePresence = {
@@ -176,6 +184,32 @@ export type CapturedUIARequest = {
   readonly auth: UIAAuthDict | null;
 };
 
+export type ContractRTCNotification = {
+  readonly roomId: string;
+  readonly eventId: string;
+  readonly sender: string;
+  readonly refEventId: string;
+  readonly notificationType: 'ring' | 'notification';
+  readonly senderTs: number;
+  readonly lifetime: number;
+  readonly intent?: string;
+  readonly mentions?: {
+    readonly room?: boolean;
+    readonly userIds?: readonly string[];
+  };
+  readonly timestamp?: number;
+  readonly live?: boolean;
+  readonly encrypted?: boolean;
+  readonly eventType?: string;
+  readonly relationType?: string;
+};
+
+export type ContractSentEvent = {
+  readonly roomId: string;
+  readonly type: string;
+  readonly content: JsonObject;
+};
+
 export type CoreContractHarnessOptions = {
   readonly crypto?: boolean;
 };
@@ -193,5 +227,8 @@ export type CoreContractHarness = {
   setRoomSummaryResponse(roomIdOrAlias: string, response: unknown): void;
   setThirdPartyProtocolsResponse(response: unknown): void;
   getCalls(): readonly ContractTransportCall[];
+  emitRTCNotification(input: ContractRTCNotification): Promise<string>;
+  resolveRTCNotificationDecryption(eventId: string, outcome: 'success' | 'failure'): Promise<void>;
+  sentEvents(): readonly ContractSentEvent[];
   dispose(core: HarrierCore): Promise<void>;
 };

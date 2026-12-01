@@ -33,6 +33,11 @@ import {
   DecryptionFailureCode,
 } from 'matrix-js-sdk/lib/crypto-api';
 import {
+  MatrixRTCSessionEvent,
+  type MatrixRTCSession,
+} from 'matrix-js-sdk/lib/matrixrtc/MatrixRTCSession';
+import { MatrixRTCSessionManagerEvents } from 'matrix-js-sdk/lib/matrixrtc/MatrixRTCSessionManager';
+import {
   DecryptionError,
   type EventDecryptionResult,
 } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
@@ -167,6 +172,12 @@ export type SyncFixtureRoom = {
     readonly membership?: 'join' | 'invite' | 'leave';
     readonly avatarUrl?: string;
   }[];
+  readonly callMemberships?: readonly {
+    readonly userId: string;
+    readonly deviceId?: string;
+    readonly memberId?: string;
+    readonly callIntent?: string;
+  }[];
 };
 
 export type SyncFixturePresence = {
@@ -262,6 +273,28 @@ export type SyncDriver = {
   ): void;
   decryptEvent(eventId: string): Promise<boolean>;
   getCalls(): readonly FakeTransportCall[];
+  emitRTCNotification(input: {
+    readonly roomId: string;
+    readonly eventId: string;
+    readonly sender: string;
+    readonly refEventId: string;
+    readonly notificationType: 'ring' | 'notification';
+    readonly senderTs: number;
+    readonly lifetime: number;
+    readonly intent?: string;
+    readonly mentions?: { readonly room?: boolean; readonly userIds?: readonly string[] };
+    readonly timestamp?: number;
+    readonly live?: boolean;
+    readonly encrypted?: boolean;
+    readonly eventType?: string;
+    readonly relationType?: string;
+  }): Promise<string>;
+  resolveRTCNotificationDecryption(eventId: string, outcome: 'success' | 'failure'): Promise<void>;
+  sentEvents(): readonly {
+    readonly roomId: string;
+    readonly type: string;
+    readonly content: Record<string, unknown>;
+  }[];
 };
 
 let eventCounter = 0;
@@ -540,6 +573,30 @@ const createFakeCrypto = (
 ) => {
   const clearEvents = new Map<string, FakeClearEvent>();
   const failureQueues = new Map<string, DecryptionFailureCode[]>();
+  const pendingDecryptions = new Map<
+    string,
+    {
+      promise: Promise<EventDecryptionResult>;
+      resolve: (result: EventDecryptionResult) => void;
+      reject: (error: unknown) => void;
+    }
+  >();
+  const resolvePendingDecryption = (eventId: string) => {
+    const pending = pendingDecryptions.get(eventId);
+    if (!pending) return;
+    const failureCode = failureQueues.get(eventId)?.shift();
+    if (failureCode) {
+      pendingDecryptions.delete(eventId);
+      pending.promise.catch(() => undefined);
+      pending.reject(new DecryptionError(failureCode, `Fake decryption failure: ${failureCode}`));
+      return;
+    }
+    const clear = clearEvents.get(eventId);
+    if (clear) {
+      pendingDecryptions.delete(eventId);
+      pending.resolve({ clearEvent: clear });
+    }
+  };
   const crypto = {
     getDeviceVerificationStatus: async () => ({ crossSigningVerified: false }),
     getOwnDeviceKeys: async () => ({ ed25519: 'ed25519-test-key' }),
@@ -652,13 +709,13 @@ const createFakeCrypto = (
         throw new DecryptionError(failureCode, `Fake decryption failure: ${failureCode}`);
       }
       const clear = clearEvents.get(eventId);
-      if (!clear) {
-        throw new DecryptionError(
-          DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID,
-          'No fake decryption data'
-        );
-      }
-      return { clearEvent: clear };
+      if (clear) return { clearEvent: clear };
+      const pending = pendingDecryptions.get(eventId);
+      if (pending) return pending.promise;
+      throw new DecryptionError(
+        DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID,
+        'No fake decryption data'
+      );
     },
   } as unknown as CryptoApi;
 
@@ -675,6 +732,17 @@ const createFakeCrypto = (
         queue.push(failureCode as DecryptionFailureCode);
         failureQueues.set(eventId, queue);
       }
+      resolvePendingDecryption(eventId);
+    },
+    markPendingDecryption(eventId: string) {
+      if (pendingDecryptions.has(eventId)) return;
+      let resolve!: (result: EventDecryptionResult) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<EventDecryptionResult>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      pendingDecryptions.set(eventId, { promise, resolve, reject });
     },
   };
 };
@@ -684,6 +752,7 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     baseUrl: 'https://matrix.example.org',
     userId: TEST_USER_ID,
     accessToken: 'test-token',
+    deviceId: 'CURRENTDEV',
     timelineSupport: true,
     scheduler: new MatrixScheduler(() => -1),
   });
@@ -776,6 +845,129 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
   const rangeByRoom = new Map<string, SyncFixtureRoom['range']>();
   const roomSummaryResponses = new Map<string, unknown>();
   const calls: FakeTransportCall[] = [];
+  const sentEventLog: Array<{
+    roomId: string;
+    type: string;
+    content: Record<string, unknown>;
+  }> = [];
+  const originalSendEvent = client.sendEvent.bind(client);
+  client.sendEvent = (async (
+    roomId: string,
+    eventType: string,
+    content: Record<string, unknown>,
+    ...args: unknown[]
+  ) => {
+    sentEventLog.push({
+      roomId,
+      type: eventType,
+      content: JSON.parse(JSON.stringify(content)) as Record<string, unknown>,
+    });
+    return (originalSendEvent as (...params: unknown[]) => Promise<unknown>)(
+      roomId,
+      eventType,
+      content,
+      ...args
+    );
+  }) as typeof client.sendEvent;
+  type FakeCallMembership = {
+    readonly userId: string;
+    readonly deviceId?: string;
+    readonly memberId?: string;
+    readonly callIntent?: string;
+  };
+  type FakeRTCSession = MatrixRTCSession & {
+    __setMemberships(next: readonly FakeCallMembership[]): void;
+  };
+  const rtcSessions = new Map<string, FakeRTCSession>();
+  const rtcSessionWasNonEmpty = new Map<string, boolean>();
+  const emitRTCManagerEvent = (
+    event: MatrixRTCSessionManagerEvents,
+    roomId: string,
+    session: FakeRTCSession
+  ) => {
+    (client.matrixRTC as unknown as { emit: (...args: unknown[]) => void }).emit(
+      event,
+      roomId,
+      session
+    );
+  };
+  const ensureRTCSession = (roomId: string): FakeRTCSession => {
+    const existing = rtcSessions.get(roomId);
+    if (existing) return existing;
+    let memberships: readonly FakeCallMembership[] = [];
+    const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+    let session: FakeRTCSession;
+    const on = (event: string, handler: (...args: unknown[]) => void) => {
+      const handlers = listeners.get(event) ?? new Set();
+      handlers.add(handler);
+      listeners.set(event, handlers);
+      return session;
+    };
+    const off = (event: string, handler: (...args: unknown[]) => void) => {
+      listeners.get(event)?.delete(handler);
+      return session;
+    };
+    const emit = (event: string, ...args: unknown[]) => {
+      [...(listeners.get(event) ?? [])].forEach((handler) => handler(...args));
+    };
+    session = {
+      memberships: [] as FakeCallMembership[],
+      initialMembershipCalculated: Promise.resolve(),
+      on,
+      off,
+      emit,
+      __setMemberships(next: readonly FakeCallMembership[]) {
+        const prev = memberships;
+        const same =
+          prev.length === next.length &&
+          prev.every(
+            (m, i) =>
+              m.userId === next[i]?.userId &&
+              m.deviceId === next[i]?.deviceId &&
+              m.memberId === next[i]?.memberId &&
+              m.callIntent === next[i]?.callIntent
+          );
+        if (same) return;
+        memberships = next.map((m) => ({ ...m }));
+        (session as unknown as { memberships: unknown[] }).memberships = [...memberships];
+        emit(
+          MatrixRTCSessionEvent.MembershipsChanged,
+          prev as unknown[],
+          session.memberships as unknown[]
+        );
+        const wasNonEmpty = rtcSessionWasNonEmpty.get(roomId) ?? false;
+        const isNonEmpty = memberships.length > 0;
+        rtcSessionWasNonEmpty.set(roomId, isNonEmpty);
+        if (!wasNonEmpty && isNonEmpty) {
+          emitRTCManagerEvent(MatrixRTCSessionManagerEvents.SessionStarted, roomId, session);
+        } else if (wasNonEmpty && !isNonEmpty) {
+          emitRTCManagerEvent(MatrixRTCSessionManagerEvents.SessionEnded, roomId, session);
+        }
+      },
+    } as unknown as FakeRTCSession;
+    rtcSessions.set(roomId, session);
+    rtcSessionWasNonEmpty.set(roomId, false);
+    return session;
+  };
+  if (client.matrixRTC) {
+    (
+      client.matrixRTC as unknown as { getRoomSession: (room: Room) => MatrixRTCSession }
+    ).getRoomSession = (room: Room) => ensureRTCSession(room.roomId);
+    (
+      client.matrixRTC as unknown as {
+        getActiveRoomSession: (room: Room) => MatrixRTCSession | undefined;
+      }
+    ).getActiveRoomSession = (room: Room) => {
+      const session = rtcSessions.get(room.roomId);
+      return session ?? ensureRTCSession(room.roomId);
+    };
+  }
+
+  const rtcNotificationEvents = new Map<string, MatrixEvent>();
+  const rtcNotificationClears = new Map<
+    string,
+    { type: string; content: Record<string, unknown> }
+  >();
   let threepids: unknown = [];
   let thirdPartyProtocolsResponse: unknown = {
     'org.example.bridge': {
@@ -1101,7 +1293,11 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     const room =
       existingRoom ?? new Room(item.roomId, client, TEST_USER_ID, { timelineSupport: true });
     if (!existingRoom) client.store.storeRoom(room);
+    const prevMembership = room.getMyMembership();
     room.updateMyMembership(item.membership);
+    if (prevMembership !== item.membership) {
+      client.emit(RoomEvent.MyMembership, room, item.membership, prevMembership);
+    }
     const states: MatrixEvent[] = [];
     if (item.name !== undefined) {
       states.push(stateEvent(item.roomId, 'm.room.name', '', { name: item.name }));
@@ -1200,6 +1396,9 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     }
     if (item.direct) directRooms.add(item.roomId);
     if (item.sendFails) sendFailRooms.add(item.roomId);
+    if (item.callMemberships !== undefined) {
+      ensureRTCSession(item.roomId).__setMemberships(item.callMemberships);
+    }
     // SyncApi.injectRoomEvents awaits timeline processing before the final recalculate.
     await Promise.resolve();
     const forwardRoomName = () => {
@@ -1484,6 +1683,97 @@ export function createSyncDriver(options: SyncDriverOptions = {}): SyncDriver {
     },
     getCalls() {
       return [...calls];
+    },
+    sentEvents() {
+      return sentEventLog.map((event) => ({
+        roomId: event.roomId,
+        type: event.type,
+        content: JSON.parse(JSON.stringify(event.content)) as Record<string, unknown>,
+      }));
+    },
+    async emitRTCNotification(input) {
+      const room = client.getRoom(input.roomId);
+      if (!room) throw new Error(`Unknown room ${input.roomId}`);
+      const relationType = input.relationType ?? 'm.reference';
+      const eventType = input.eventType ?? 'org.matrix.msc4075.rtc.notification';
+      const notificationContent: Record<string, unknown> = {
+        'm.mentions': {
+          ...(input.mentions?.room !== undefined ? { room: input.mentions.room } : {}),
+          ...(input.mentions?.userIds !== undefined
+            ? { user_ids: [...input.mentions.userIds] }
+            : {}),
+        },
+        notification_type: input.notificationType,
+        sender_ts: input.senderTs,
+        lifetime: input.lifetime,
+        ...(input.intent !== undefined ? { 'm.call.intent': input.intent } : {}),
+      };
+      const relation = { rel_type: relationType, event_id: input.refEventId };
+      const encrypted = input.encrypted === true;
+      const wireContent = encrypted
+        ? {
+            algorithm: 'm.megolm.v1.aes-sha2',
+            ciphertext: `fake:${input.eventId}`,
+            device_id: 'CURRENTDEV',
+            sender_key: 'fake-sender-key',
+            session_id: 'fake-session',
+            'm.relates_to': relation,
+          }
+        : {
+            ...notificationContent,
+            'm.relates_to': relation,
+          };
+      const event = new MatrixEvent({
+        type: encrypted ? 'm.room.encrypted' : eventType,
+        sender: input.sender,
+        room_id: input.roomId,
+        event_id: input.eventId,
+        origin_server_ts: input.timestamp ?? input.senderTs,
+        content: wireContent,
+      });
+      rtcNotificationEvents.set(input.eventId, event);
+      knownEvents.set(
+        input.eventId,
+        JSON.parse(JSON.stringify(event.event)) as Record<string, unknown>
+      );
+      if (encrypted) {
+        rtcNotificationClears.set(input.eventId, { type: eventType, content: notificationContent });
+        fakeCrypto.markPendingDecryption(input.eventId);
+      }
+      try {
+        room.getLiveTimeline().addEvent(event, { toStartOfTimeline: false, addToState: false });
+      } catch {
+        // Timeline may reject duplicates in some setups; emission below still exercises listeners.
+      }
+      client.emit(RoomEvent.Timeline, event, room, false, false, {
+        timeline: room.getLiveTimeline(),
+        liveEvent: input.live !== false,
+      });
+      return input.eventId;
+    },
+    async resolveRTCNotificationDecryption(eventId, outcome) {
+      const event = rtcNotificationEvents.get(eventId);
+      if (!event) throw new Error(`Unknown RTC notification ${eventId}`);
+      const clear = rtcNotificationClears.get(eventId);
+      if (outcome === 'success') {
+        if (!clear) throw new Error(`No clear content for ${eventId}`);
+        fakeCrypto.queueDecryption(eventId, clear);
+      } else {
+        fakeCrypto.queueDecryption(
+          eventId,
+          undefined,
+          'MEGOLM_UNKNOWN_INBOUND_SESSION_ID' as CoreDecryptionFailureCode
+        );
+      }
+      if (!event.isEncrypted()) return;
+      if (event.isBeingDecrypted()) {
+        await event.getDecryptionPromise();
+        return;
+      }
+      if (event.shouldAttemptDecryption() || event.isDecryptionFailure()) {
+        await event.attemptDecryption(fakeCrypto.crypto as never);
+        client.emit(MatrixEventEvent.Decrypted, event);
+      }
     },
     async applyFixture(fixture) {
       if (fixture.devices) devices = fixture.devices;

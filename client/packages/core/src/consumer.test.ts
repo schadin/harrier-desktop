@@ -1,12 +1,15 @@
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
   BackupModule,
+  CallsModule,
   CoreCapabilities,
   CoreResult,
   CryptoModule,
   EventId,
   HarrierCore,
+  IncomingCallView,
   OwnProfileUpdate,
+  RTCNotificationTypeView,
   RoomId,
   RoomSummaryView,
   RoomView,
@@ -182,6 +185,40 @@ describe('public contract consumer', () => {
     expectTypeOf<ThreepidView['validatedAt']>().toEqualTypeOf<number | undefined>();
     expectTypeOf<ThreepidView['addedAt']>().toEqualTypeOf<number | undefined>();
     expectTypeOf<ThreepidView['bound']>().toEqualTypeOf<boolean | undefined>();
+  });
+
+  it('exposes calls module with real snapshots, incoming view and commands', () => {
+    expectTypeOf<RTCNotificationTypeView>().toEqualTypeOf<'ring' | 'notification'>();
+    expectTypeOf<IncomingCallView['roomId']>().toEqualTypeOf<string>();
+    expectTypeOf<IncomingCallView['sender']>().toEqualTypeOf<string>();
+    expectTypeOf<IncomingCallView['senderTs']>().toEqualTypeOf<number>();
+    expectTypeOf<IncomingCallView['lifetime']>().toEqualTypeOf<number>();
+    expectTypeOf<IncomingCallView['intent']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<IncomingCallView['notificationType']>().toEqualTypeOf<RTCNotificationTypeView>();
+    expectTypeOf<IncomingCallView['refEventId']>().toEqualTypeOf<string>();
+    expectTypeOf<keyof IncomingCallView>().toEqualTypeOf<
+      'roomId' | 'sender' | 'senderTs' | 'lifetime' | 'intent' | 'notificationType' | 'refEventId'
+    >();
+
+    expectTypeOf<CallsModule['active']>().toEqualTypeOf<
+      import('./snapshot').SnapshotStore<readonly import('./views').CallView[]>
+    >();
+    expectTypeOf<CallsModule['incoming']>().toEqualTypeOf<
+      import('./snapshot').SnapshotStore<IncomingCallView | null>
+    >();
+    expectTypeOf<CallsModule['session']>().toEqualTypeOf<
+      (roomId: string) => import('./snapshot').SnapshotStore<import('./views').CallView | null>
+    >();
+    expectTypeOf<CallsModule['decline']>().toEqualTypeOf<
+      (roomId: string, refEventId: string) => Promise<CoreResult<void>>
+    >();
+    expectTypeOf<CallsModule['dismissIncoming']>().toEqualTypeOf<
+      (refEventId: string) => Promise<CoreResult<void>>
+    >();
+    expectTypeOf<keyof CallsModule>().toEqualTypeOf<
+      'active' | 'incoming' | 'session' | 'decline' | 'dismissIncoming'
+    >();
+    expectTypeOf<HarrierCore['calls']>().toEqualTypeOf<CallsModule | undefined>();
   });
 });
 
