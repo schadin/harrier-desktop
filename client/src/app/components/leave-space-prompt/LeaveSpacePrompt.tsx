@@ -32,6 +32,10 @@ type LeaveSpacePromptProps = {
 export const leaveSpace = (core: HarrierCore, roomId: string): Promise<void> =>
   unwrapCoreResult(core.rooms.leave(roomId));
 
+export const notifyOnLeaveSpaceSuccess = (status: AsyncStatus, onDone: () => void): void => {
+  if (status === AsyncStatus.Success) onDone();
+};
+
 export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptProps) {
   const core = useCore();
 
@@ -46,10 +50,8 @@ export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptP
   };
 
   useEffect(() => {
-    if (leaveState.status === AsyncStatus.Success) {
-      onDone();
-    }
-  }, [leaveState, onDone]);
+    notifyOnLeaveSpaceSuccess(leaveState.status, onDone);
+  }, [leaveState.status, onDone]);
 
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>

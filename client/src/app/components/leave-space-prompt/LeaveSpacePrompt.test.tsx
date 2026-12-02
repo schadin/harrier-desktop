@@ -1,10 +1,17 @@
 import { CoreError } from '@harrier/core';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { LeaveSpacePrompt, leaveSpace } from './LeaveSpacePrompt';
+import { AsyncStatus } from '../../hooks/useAsyncCallback';
+import { LeaveSpacePrompt, leaveSpace, notifyOnLeaveSpaceSuccess } from './LeaveSpacePrompt';
 
 type MockProps = { children?: React.ReactNode } & Record<string, unknown>;
+
+const { mockLeaveState } = vi.hoisted(() => ({
+  mockLeaveState: {
+    current: { status: 'idle' as string, error: undefined as unknown },
+  },
+}));
 
 vi.mock('folds', () => {
   function Passthrough({ children, ...props }: MockProps) {
@@ -44,6 +51,16 @@ vi.mock('../../hooks/useCore', () => ({
   }),
 }));
 
+vi.mock('../../hooks/useAsyncCallback', () => ({
+  AsyncStatus: {
+    Idle: 'idle',
+    Loading: 'loading',
+    Success: 'success',
+    Error: 'error',
+  },
+  useAsyncCallback: () => [mockLeaveState.current, vi.fn()],
+}));
+
 describe('leaveSpace helper', () => {
   it('leaves the room through core and resolves on success', async () => {
     const leave = vi.fn(async () => ({ ok: true, value: undefined }));
@@ -62,7 +79,11 @@ describe('leaveSpace helper', () => {
   });
 });
 
-describe('LeaveSpacePrompt', () => {
+describe('LeaveSpacePrompt behavior', () => {
+  beforeEach(() => {
+    mockLeaveState.current = { status: AsyncStatus.Idle, error: undefined };
+  });
+
   it('renders confirmation before leaving', () => {
     const html = renderToString(
       React.createElement(LeaveSpacePrompt, {
@@ -75,5 +96,33 @@ describe('LeaveSpacePrompt', () => {
     expect(html).toContain('Leave Space');
     expect(html).toContain('Are you sure you want to leave this space?');
     expect(html).toContain('Leave');
+  });
+
+  it('calls onDone on successful leave navigation', () => {
+    const onDone = vi.fn();
+    notifyOnLeaveSpaceSuccess(AsyncStatus.Success, onDone);
+    expect(onDone).toHaveBeenCalledTimes(1);
+
+    const onDoneIdle = vi.fn();
+    notifyOnLeaveSpaceSuccess(AsyncStatus.Idle, onDoneIdle);
+    expect(onDoneIdle).not.toHaveBeenCalled();
+  });
+
+  it('renders error UI when leave fails', () => {
+    mockLeaveState.current = {
+      status: AsyncStatus.Error,
+      error: new CoreError('forbidden', 'Nope', false, 403, 'M_FORBIDDEN'),
+    };
+
+    const html = renderToString(
+      React.createElement(LeaveSpacePrompt, {
+        roomId: '!space:example.org',
+        onDone: vi.fn(),
+        onCancel: vi.fn(),
+      })
+    );
+
+    expect(html).toContain('Failed to leave space!');
+    expect(html).toContain('Nope');
   });
 });
