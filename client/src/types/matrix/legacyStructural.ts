@@ -25,41 +25,10 @@ export { RELATION_TYPE as RelationType };
 const EVENT_TYPE = {
   Reaction: 'm.reaction',
   Sticker: 'm.sticker',
-  RTCNotification: 'org.matrix.msc4075.rtc.notification',
-  RTCDecline: 'org.matrix.msc4310.rtc.decline',
 } as const;
 
 export type EventType = typeof EVENT_TYPE[keyof typeof EVENT_TYPE];
 export { EVENT_TYPE as EventType };
-
-const CLIENT_EVENT = {
-  Event: 'event',
-  ToDeviceEvent: 'toDeviceEvent',
-} as const;
-
-export type ClientEvent = typeof CLIENT_EVENT[keyof typeof CLIENT_EVENT];
-export { CLIENT_EVENT as ClientEvent };
-
-const ROOM_EVENT = {
-  Timeline: 'Room.timeline',
-} as const;
-
-export type RoomEvent = typeof ROOM_EVENT[keyof typeof ROOM_EVENT];
-export { ROOM_EVENT as RoomEvent };
-
-const MATRIX_EVENT_EVENT = {
-  Decrypted: 'Event.decrypted',
-} as const;
-
-export type MatrixEventEvent = typeof MATRIX_EVENT_EVENT[keyof typeof MATRIX_EVENT_EVENT];
-export { MATRIX_EVENT_EVENT as MatrixEventEvent };
-
-const ROOM_STATE_EVENT = {
-  Events: 'RoomState.events',
-} as const;
-
-export type RoomStateEvent = typeof ROOM_STATE_EVENT[keyof typeof ROOM_STATE_EVENT];
-export { ROOM_STATE_EVENT as RoomStateEvent };
 
 const NOTIFICATION_COUNT_TYPE = {
   Highlight: 'highlight',
@@ -288,53 +257,6 @@ export interface MatrixClientLike {
 
 export interface MatrixHttpLike {
   authedRequest<T>(method: Method, path: string, query?: Record<string, unknown>): Promise<T>;
-}
-
-export type TimelineEventHandler = (
-  event: MatrixEventLike,
-  room: RoomLike | undefined,
-  toStartOfTimeline: boolean | undefined,
-  removed: boolean,
-  data: {
-    timeline: EventTimelineLike;
-    liveEvent?: boolean;
-  }
-) => void;
-
-export type MatrixClientCallEventMap = {
-  event: (event: MatrixEventLike) => void;
-  toDeviceEvent: (event: MatrixEventLike) => void;
-  'Event.decrypted': (event: MatrixEventLike, error?: Error) => void;
-  'RoomState.events': (event: MatrixEventLike) => void;
-  'Room.timeline': TimelineEventHandler;
-};
-
-export interface MatrixClientCallLike extends MatrixClientLike {
-  readonly baseUrl: string;
-  readonly matrixRTC: {
-    getRoomSession(room: RoomLike): { memberships: readonly unknown[] };
-  };
-
-  getSafeUserId(): string;
-  getDeviceId(): string | null;
-  getCrypto(): unknown;
-  sendEvent(roomId: string, eventType: string, content: MatrixContent): Promise<unknown>;
-  decryptEventIfNeeded(event: MatrixEventLike): Promise<void>;
-}
-
-export interface MatrixClientCallEventEmitterLike {
-  on<K extends keyof MatrixClientCallEventMap>(
-    eventName: K,
-    listener: MatrixClientCallEventMap[K]
-  ): unknown;
-  off<K extends keyof MatrixClientCallEventMap>(
-    eventName: K,
-    listener: MatrixClientCallEventMap[K]
-  ): unknown;
-  removeListener<K extends keyof MatrixClientCallEventMap>(
-    eventName: K,
-    listener: MatrixClientCallEventMap[K]
-  ): unknown;
 }
 
 export type IMentions = {

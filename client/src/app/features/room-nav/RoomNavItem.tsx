@@ -1,4 +1,3 @@
-import { getMatrixClient } from '@harrier/core-matrix-js';
 import React, { MouseEventHandler, forwardRef, useState } from 'react';
 import {
   Avatar,
@@ -58,7 +57,7 @@ import { useRoomPermissions } from '../../hooks/useRoomPermissions';
 import { InviteUserPrompt } from '../../components/invite-user-prompt';
 import { useCoreRoomMeta } from '../../hooks/useCoreRoomMeta';
 import { getSafeSessionUserId, useCoreSession } from '../../hooks/useCoreSession';
-import { useCoreCallMembers } from '../../hooks/useCall';
+import { hasCallSupport, useCoreCallMembers } from '../../hooks/useCall';
 import { useCallEmbed, useCallStart } from '../../hooks/useCallEmbed';
 import { callChatAtom } from '../../state/callEmbed';
 import { useCallPreferencesAtom } from '../../state/hooks/callPreferences';
@@ -301,7 +300,7 @@ export function RoomNavItem({
 
   const optionsVisible = hover || !!menuAnchor;
   const callMembers = useCoreCallMembers(roomId);
-  const startCall = useCallStart(direct);
+  const startCall = useCallStart();
   const callEmbed = useCallEmbed();
   const callPref = useAtomValue(useCallPreferencesAtom());
   const autoDiscoveryInfo = useAutoDiscoveryInfo();
@@ -310,6 +309,8 @@ export function RoomNavItem({
   const isCallRoom = coreRoom.roomType === RoomType.Call;
 
   const handleStartCall: MouseEventHandler<HTMLAnchorElement> = (evt) => {
+    if (!hasCallSupport(core)) return;
+
     const hasCallPermission = permissions.stateEvent(
       StateEvent.GroupCallMemberPrefix,
       getSafeSessionUserId(session)
@@ -327,10 +328,7 @@ export function RoomNavItem({
     // Start call in second click
     if (selected) {
       evt.preventDefault();
-      // Temporary call/widget bridge: useCallStart still requires the raw SDK room.
-      const mx = getMatrixClient(core);
-      const callRoom = mx.getRoom(roomId);
-      if (callRoom) startCall(callRoom, callPref);
+      startCall(roomId, callPref);
     }
   };
 

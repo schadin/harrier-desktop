@@ -1,5 +1,4 @@
 import React, { MouseEventHandler, forwardRef, useMemo, useState } from 'react';
-import { getMatrixClient } from '@harrier/core-matrix-js';
 import FocusTrap from 'focus-trap-react';
 import {
   Box,
@@ -79,6 +78,7 @@ import { InviteUserPrompt } from '../../components/invite-user-prompt';
 import { ContainerColor } from '../../styles/ContainerColor.css';
 import { RoomSettingsPage } from '../../state/roomSettings';
 import { useCallEmbed, useCallStart } from '../../hooks/useCallEmbed';
+import { hasCallSupport } from '../../hooks/useCall';
 import { useLivekitSupport } from '../../hooks/useLivekitSupport';
 import { webRTCSupported } from '../../utils/rtc';
 
@@ -321,17 +321,13 @@ const CallMenu = forwardRef<HTMLDivElement, CallMenuProps>(
 );
 
 function CallButton() {
-  const core = useCore();
   const roomId = useRoomId();
   useRequiredCoreRoomFromContext();
-  const direct = useIsDirectRoom();
 
   const callEmbed = useCallEmbed();
-  const startCall = useCallStart(direct);
+  const startCall = useCallStart();
   const startRoomCall = (preferences: Parameters<typeof startCall>[1]) => {
-    const room = getMatrixClient(core).getRoom(roomId);
-    if (!room) throw new Error(`Room ${roomId} not found!`);
-    startCall(room, preferences);
+    startCall(roomId, preferences);
   };
   const callStarted = callEmbed && callEmbed.roomId === roomId;
   const inAnotherCall = callEmbed && !callStarted;
@@ -411,6 +407,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
   const roomId = useRoomId();
   const room = useCoreRoomFromContext();
   const session = useCoreSession();
+  const core = useCore();
   const space = useSpaceOptionally();
   const spaceId = space?.roomId;
   const spaceRoom = useCoreRoom(spaceId ?? '');
@@ -642,6 +639,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
             }
           />
           {room?.roomType !== RoomType.Call &&
+            hasCallSupport(core) &&
             livekitSupported &&
             rtcSupported &&
             hasCallPermission && <CallButton />}

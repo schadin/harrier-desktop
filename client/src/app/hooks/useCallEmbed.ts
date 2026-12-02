@@ -1,19 +1,15 @@
 import { createContext, RefObject, useCallback, useContext, useEffect, useState } from 'react';
 import { useSetAtom } from 'jotai';
-import type { MatrixClientCallLike, RoomLike } from '../../types/matrix/legacyStructural';
-import {
-  CallEmbed,
-  ElementCallThemeKind,
-  ElementWidgetActions,
-  useClientWidgetApiEvent,
-} from '../plugins/call';
-import { useMatrixClient } from './useMatrixClient';
+import type { CallWidgetLaunch, HarrierCore } from '@harrier/core';
+import { CallEmbed, ElementWidgetActions, useClientWidgetApiEvent } from '../plugins/call';
 import { ThemeKind, useTheme } from './useTheme';
 import { callEmbedAtom } from '../state/callEmbed';
 import { useResizeObserver } from './useResizeObserver';
 import { CallControlState } from '../plugins/call/CallControlState';
-import { useCoreCallSession } from './useCall';
+import { hasCallSupport, useCoreCallSession } from './useCall';
 import { CallPreferences } from '../state/callPreferences';
+import { useCore } from './useCore';
+import { trimTrailingSlash } from '../utils/common';
 
 const CallEmbedContext = createContext<CallEmbed | undefined>(undefined);
 
@@ -35,46 +31,65 @@ export const useCallEmbedRef = (): RefObject<HTMLDivElement> => {
   return ref;
 };
 
+export const buildCallEntryUrl = (): string =>
+  new URL(
+    `${trimTrailingSlash(import.meta.env.BASE_URL)}/public/element-call/index.html`,
+    window.location.origin
+  ).href;
+
 export const createCallEmbed = (
-  mx: MatrixClientCallLike,
-  room: RoomLike,
-  dm: boolean,
-  themeKind: ElementCallThemeKind,
+  core: HarrierCore,
+  launch: CallWidgetLaunch,
   container: HTMLElement,
   pref?: CallPreferences
 ): CallEmbed => {
-  const rtcSession = mx.matrixRTC.getRoomSession(room);
-  const ongoing = rtcSession.memberships.length > 0;
+  const result = core.calls?.openWidget(launch);
+  if (!result) {
+    throw new Error('Calls are not supported');
+  }
+  if (!result.ok) {
+    throw result.error;
+  }
 
-  const intent = CallEmbed.getIntent(dm, ongoing, pref?.video);
-  const widget = CallEmbed.getWidget(mx, room, intent, themeKind);
-  const controlState = pref && new CallControlState(pref.microphone, pref.video, pref.sound);
+  const controlState = pref
+    ? new CallControlState(pref.microphone, pref.video, pref.sound)
+    : undefined;
 
-  const embed = new CallEmbed(mx, room, widget, container, controlState);
-
-  return embed;
+  try {
+    return new CallEmbed(launch.roomId, result.value, container, controlState);
+  } catch (error) {
+    result.value.dispose();
+    throw error;
+  }
 };
 
-export const useCallStart = (dm = false) => {
-  const mx = useMatrixClient();
+export const useCallStart = () => {
+  const core = useCore();
   const theme = useTheme();
   const setCallEmbed = useSetAtom(callEmbedAtom);
   const callEmbedRef = useCallEmbedRef();
 
-  const startCall = useCallback(
-    (room: RoomLike, pref?: CallPreferences) => {
+  return useCallback(
+    (roomId: string, pref?: CallPreferences): void => {
+      if (!hasCallSupport(core)) return;
+
       const container = callEmbedRef.current;
       if (!container) {
         throw new Error('Failed to start call, No embed container element found!');
       }
-      const callEmbed = createCallEmbed(mx, room, dm, theme.kind, container, pref);
 
-      setCallEmbed(callEmbed);
+      const launch: CallWidgetLaunch = {
+        roomId,
+        video: pref?.video ?? false,
+        theme: theme.kind === ThemeKind.Dark ? 'dark' : 'light',
+        entryUrl: buildCallEntryUrl(),
+      };
+
+      const embed = createCallEmbed(core, launch, container, pref);
+      setCallEmbed(embed);
     },
-    [mx, dm, theme, setCallEmbed, callEmbedRef]
+    [core, theme.kind, setCallEmbed, callEmbedRef]
   );
-
-  return startCall;
 };
 
 export const useCallJoined = (embed?: CallEmbed): boolean => {
@@ -103,7 +118,7 @@ export const useCallHangupEvent = (embed: CallEmbed, callback: () => void) => {
 };
 
 export const useCallMemberSoundSync = (embed: CallEmbed) => {
-  const callSession = useCoreCallSession(embed.room.roomId);
+  const callSession = useCoreCallSession(embed.roomId);
   useEffect(() => {
     embed.control.applySound();
   }, [embed, callSession?.participants.length]);
@@ -113,7 +128,7 @@ export const useCallThemeSync = (embed: CallEmbed) => {
   const theme = useTheme();
 
   useEffect(() => {
-    const name: ElementCallThemeKind = theme.kind === ThemeKind.Dark ? 'dark' : 'light';
+    const name = theme.kind === ThemeKind.Dark ? 'dark' : 'light';
 
     embed.setTheme(name);
   }, [theme.kind, embed]);

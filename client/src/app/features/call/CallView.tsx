@@ -9,12 +9,13 @@ import { useRoomCreators } from '../../hooks/useRoomCreators';
 import { useRoomPermissions } from '../../hooks/useRoomPermissions';
 import { useCoreSession } from '../../hooks/useCoreSession';
 import { StateEvent } from '../../../types/matrix/room';
-import { useCoreCallMembers } from '../../hooks/useCall';
+import { hasCallSupport, useCoreCallMembers } from '../../hooks/useCall';
 import { CallMemberRenderer } from './CallMemberCard';
 import * as css from './styles.css';
 import { CallControls } from './CallControls';
 import { useLivekitSupport } from '../../hooks/useLivekitSupport';
 import { webRTCSupported } from '../../utils/rtc';
+import { useCore } from '../../hooks/useCore';
 
 function LivekitServerMissingMessage() {
   return (
@@ -75,6 +76,7 @@ function AlreadyInCallMessage() {
 }
 
 function CallPrescreen() {
+  const core = useCore();
   const session = useCoreSession();
   const roomId = useRoomId();
   const livekitSupported = useLivekitSupport();
@@ -95,7 +97,7 @@ function CallPrescreen() {
   const callEmbed = useCallEmbed();
   const inOtherCall = callEmbed && callEmbed.roomId !== roomId;
 
-  const canJoin = hasPermission && livekitSupported && rtcSupported;
+  const canJoin = hasPermission && livekitSupported && rtcSupported && hasCallSupport(core);
 
   return (
     <Scroll variant="Surface" hideTrack>
@@ -113,7 +115,7 @@ function CallPrescreen() {
               </Badge>
             </Header>
           )}
-          <CallMemberRenderer members={callMembers} />
+          <CallMemberRenderer roomId={roomId} members={callMembers} />
           <PrescreenControls canJoin={canJoin} />
           <Box className={css.PrescreenMessage} alignItems="Center">
             {!inOtherCall &&
@@ -138,6 +140,7 @@ type CallJoinedProps = {
   containerRef: RefObject<HTMLDivElement>;
   joined: boolean;
 };
+
 function CallJoined({ joined, containerRef }: CallJoinedProps) {
   const callEmbed = useCallEmbed();
 

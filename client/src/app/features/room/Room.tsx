@@ -19,7 +19,7 @@ import { RoomViewHeader } from './RoomViewHeader';
 import { callChatAtom } from '../../state/callEmbed';
 import { CallChatView } from './CallChatView';
 import { useCallEmbed } from '../../hooks/useCallEmbed';
-import { useCoreCallMembers } from '../../hooks/useCall';
+import { hasCallSupport, useCoreCallMembers } from '../../hooks/useCall';
 import { RoomType } from '../../../types/matrix/room';
 
 export function Room() {
@@ -50,7 +50,8 @@ export function Room() {
   );
 
   const callView =
-    callEmbed?.roomId === room.roomId || room.roomType === RoomType.Call || callMembers.length > 0;
+    callEmbed?.roomId === room.roomId ||
+    (hasCallSupport(core) && (room.roomType === RoomType.Call || callMembers.length > 0));
 
   return (
     <PowerLevelsContextProvider value={powerLevels}>

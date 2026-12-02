@@ -18,10 +18,11 @@ import { MemberSpeaking } from './MemberSpeaking';
 type CallStatusProps = {
   callEmbed: CallEmbed;
 };
-export function CallStatus({ callEmbed }: CallStatusProps) {
-  const { room } = callEmbed;
 
-  const callMembers = useCoreCallMembers(room.roomId);
+export function CallStatus({ callEmbed }: CallStatusProps) {
+  const {roomId} = callEmbed;
+
+  const callMembers = useCoreCallMembers(roomId);
   const screenSize = useScreenSize();
   const callJoined = useCallJoined(callEmbed);
   const speakers = useCallSpeakers(callEmbed);
@@ -41,7 +42,7 @@ export function CallStatus({ callEmbed }: CallStatusProps) {
       <Box grow="Yes" alignItems="Center" gap="200">
         {memberVisible ? (
           <Box shrink="No">
-            <LiveChip count={callMembers.length} roomId={room.roomId} members={callMembers} />
+            <LiveChip count={callMembers.length} roomId={roomId} members={callMembers} />
           </Box>
         ) : (
           <Spinner variant="Secondary" size="200" />
@@ -49,12 +50,12 @@ export function CallStatus({ callEmbed }: CallStatusProps) {
         <Box grow="Yes" alignItems="Center" gap="Inherit">
           {!compact && (
             <>
-              <CallRoomName roomId={room.roomId} />
+              <CallRoomName roomId={roomId} />
               {speakers.size > 0 && (
                 <>
                   <StatusDivider />
                   <span data-spacing-node />
-                  <MemberSpeaking roomId={room.roomId} speakers={speakers} />
+                  <MemberSpeaking roomId={roomId} speakers={speakers} />
                 </>
               )}
             </>
@@ -62,7 +63,7 @@ export function CallStatus({ callEmbed }: CallStatusProps) {
         </Box>
         {memberVisible && (
           <Box shrink="No">
-            <MemberGlance roomId={room.roomId} members={callMembers} speakers={speakers} />
+            <MemberGlance roomId={roomId} members={callMembers} speakers={speakers} />
           </Box>
         )}
       </Box>
@@ -70,7 +71,7 @@ export function CallStatus({ callEmbed }: CallStatusProps) {
       <Box shrink="No" alignItems="Center" gap="Inherit">
         {compact && (
           <Box grow="Yes">
-            <CallRoomName roomId={room.roomId} />
+            <CallRoomName roomId={roomId} />
           </Box>
         )}
         <CallControl callJoined={callJoined} compact={compact} callEmbed={callEmbed} />

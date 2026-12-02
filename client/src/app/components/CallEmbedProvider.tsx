@@ -1,5 +1,5 @@
 /* eslint-disable jsx-a11y/media-has-caption */
-import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import React, { ReactNode, useCallback, useEffect, useRef } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import FocusTrap from 'focus-trap-react';
 import {
@@ -17,81 +17,59 @@ import {
   Text,
   toRem,
 } from 'folds';
-import {
-  EventType,
-  type MatrixClientCallEventEmitterLike,
-  type MatrixClientCallLike,
-  RelationType,
-  type RoomLike,
-  RoomEvent,
-  type TimelineEventHandler,
-} from '../../types/matrix/legacyStructural';
-import type { IRTCNotificationContent, RTCNotificationType } from '../../types/matrix/protocol';
+import type { EventId, IncomingCallView, RoomId } from '@harrier/core';
 import {
   CallEmbedContextProvider,
   CallEmbedRefContextProvider,
   useCallHangupEvent,
   useCallJoined,
-  useCallThemeSync,
   useCallMemberSoundSync,
   useCallStart,
+  useCallThemeSync,
 } from '../hooks/useCallEmbed';
 import { callChatAtom, callEmbedAtom } from '../state/callEmbed';
 import { CallEmbed } from '../plugins/call';
 import { useSelectedRoom } from '../hooks/router/useSelectedRoom';
 import { ScreenSize, useScreenSizeContext } from '../hooks/useScreenSize';
-import { useMatrixClient } from '../hooks/useMatrixClient';
 import CallSound from '../../../public/sound/call.ogg';
-import { useCoreCallSession } from '../hooks/useCall';
-import { useCoreRoomMeta } from '../hooks/useCoreRoomMeta';
-import { mDirectAtom } from '../state/mDirectList';
+import { hasCallSupport, useCoreCallSession, useCoreIncomingCall } from '../hooks/useCall';
+import { useCoreRoom } from '../hooks/useCoreRoom';
 import { toMediaRef, useMediaSource } from '../utils/coreMedia';
 import { RoomAvatar, RoomIcon } from './room-avatar';
 import { useRoomNavigate } from '../hooks/useRoomNavigate';
-import { getStateEvent } from '../utils/room';
-import { StateEvent } from '../../types/matrix/room';
-import { getPowersLevelFromContent } from '../hooks/usePowerLevels';
-import { getRoomCreatorsForRoomId } from '../hooks/useRoomCreators';
-import { getRoomPermissionsAPI } from '../hooks/useRoomPermissions';
 import { useLivekitSupport } from '../hooks/useLivekitSupport';
 import { CallAvatarAnimation } from '../styles/Animations.css';
 import { webRTCSupported } from '../utils/rtc';
 import { useCore } from '../hooks/useCore';
 
-type IncomingCallInfo = {
-  room: RoomLike;
-  sender: string;
-  senderTs: number;
-  lifetime: number;
-  intent?: string;
-  notificationType: RTCNotificationType;
-  refEventId: string;
-};
 type IncomingCallProps = {
-  dm: boolean;
-  info: IncomingCallInfo;
-  onIgnore: () => void;
-  onAnswer: (room: RoomLike, video: boolean) => void;
-  onReject: (room: RoomLike, eventId: string) => void;
+  info: IncomingCallView;
+  onIgnore: (refEventId: EventId) => void;
+  onAnswer: (roomId: RoomId, refEventId: EventId, video: boolean) => void;
+  onReject: (roomId: RoomId, refEventId: EventId) => void;
 };
-function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallProps) {
+
+function IncomingCall({ info, onIgnore, onAnswer, onReject }: IncomingCallProps) {
+  const room = useCoreRoom(info.roomId);
+  const session = useCoreCallSession(info.roomId);
   const livekitSupported = useLivekitSupport();
   const rtcSupported = webRTCSupported();
   const canAnswer = livekitSupported && rtcSupported;
-  const { room } = info;
 
   const audioRef = useRef<HTMLAudioElement>(null);
 
-  const { name: roomName, avatarMxc, dmAvatarMxc } = useCoreRoomMeta(room.roomId);
-  const roomAvatar = dm ? dmAvatarMxc : avatarMxc;
+  const dm = room?.isDirect ?? false;
+  const roomName = room?.name ?? info.roomId;
+  const roomAvatar = dm ? room?.dmAvatarMxc : room?.avatarMxc;
   const avatarUrl = useMediaSource(
     roomAvatar ? toMediaRef(roomAvatar, { width: 96, height: 96, resizeMethod: 'crop' }) : undefined
   );
 
-  const session = useCoreCallSession(room.roomId);
   useEffect(() => {
-    if (session && session.participants.length === 0) onIgnore();
-  }, [session, onIgnore]);
+    if (session && session.participants.length === 0) {
+      onIgnore(info.refEventId);
+    }
+  }, [session, onIgnore, info.refEventId]);
 
   const playSound = useCallback(() => {
     const audioElement = audioRef.current;
@@ -104,6 +82,8 @@ function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallPr
     }
   }, [playSound, info.notificationType]);
 
+  if (!room) return null;
+
   return (
     <>
       <Overlay open backdrop={<OverlayBackdrop />}>
@@ -111,7 +91,7 @@ function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallPr
           <FocusTrap
             focusTrapOptions={{
               initialFocus: false,
-              onDeactivate: () => onIgnore(),
+              onDeactivate: () => onIgnore(info.refEventId),
               clickOutsideDeactivates: false,
               escapeDeactivates: false,
             }}
@@ -130,9 +110,9 @@ function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallPr
                         alt={roomName}
                         renderFallback={() => (
                           <RoomIcon
-                            roomType={room.getType()}
+                            roomType={room.roomType}
                             size="400"
-                            joinRule={room.getJoinRule()}
+                            joinRule={room.joinRule}
                             filled
                           />
                         )}
@@ -157,7 +137,7 @@ function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallPr
                     Your homeserver does not support calling.
                   </Text>
                 )}
-                {!webRTCSupported && (
+                {!webRTCSupported() && (
                   <Text
                     style={{ margin: 'auto', color: color.Critical.Main }}
                     size="L400"
@@ -172,7 +152,7 @@ function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallPr
                     variant="Success"
                     size="400"
                     radii="400"
-                    onClick={() => onAnswer(room, info.intent === 'video')}
+                    onClick={() => onAnswer(info.roomId, info.refEventId, info.intent === 'video')}
                     before={
                       <Icon
                         size="200"
@@ -192,7 +172,9 @@ function IncomingCall({ dm, info, onIgnore, onAnswer, onReject }: IncomingCallPr
                     fill="Soft"
                     size="400"
                     radii="400"
-                    onClick={() => (dm ? onReject(room, info.refEventId) : onIgnore())}
+                    onClick={() =>
+                      dm ? onReject(info.roomId, info.refEventId) : onIgnore(info.refEventId)
+                    }
                     before={<Icon size="200" src={Icons.Cross} filled />}
                   >
                     <Text as="span" size="B400">
@@ -216,131 +198,52 @@ type IncomingCallListenerProps = {
   callEmbed?: CallEmbed;
   joined?: boolean;
 };
+
 function IncomingCallListener({ callEmbed, joined }: IncomingCallListenerProps) {
-  const mx = useMatrixClient() as unknown as MatrixClientCallLike &
-    MatrixClientCallEventEmitterLike;
   const core = useCore();
-  const directs = useAtomValue(mDirectAtom);
+  const incoming = useCoreIncomingCall();
+  const startCall = useCallStart();
   const { navigateRoom } = useRoomNavigate();
 
-  const [callInfo, setCallInfo] = useState<IncomingCallInfo>();
-  const dm = callInfo ? directs.has(callInfo.room.roomId) : false;
-  const startCall = useCallStart(dm);
-
-  const handleTimelineEvent: TimelineEventHandler = useCallback(
-    async (event, room, toStartOfTimeline, removed, data) => {
-      // only process rtc notification reference events.
-      // we do not want to wait to decrypt all events.
-      if (event.getRelation()?.rel_type !== RelationType.Reference) return;
-      if (room?.isCallRoom()) return;
-
-      if (event.isEncrypted()) {
-        if (!event.isBeingDecrypted()) {
-          await event.attemptDecryption(mx.getCrypto());
-        }
-        await event.getDecryptionPromise();
-      }
-
-      if (
-        !room ||
-        event.getType() !== EventType.RTCNotification ||
-        event.getSender() === mx.getSafeUserId() ||
-        !data.liveEvent
-      ) {
-        return;
-      }
-
-      const sender = event.getSender();
-      const content = event.getContent<IRTCNotificationContent>();
-      const senderTs =
-        content.sender_ts - event.getTs() > 20000 ? event.getTs() : content.sender_ts;
-      const lifetime = Math.min(content.lifetime, 120000);
-      const notificationType = content.notification_type;
-      const relation =
-        event.getRelation()?.rel_type === RelationType.Reference ? event.getRelation() : undefined;
-      const refEventId = relation?.event_id;
-
-      const mention =
-        content['m.mentions']?.room ||
-        content['m.mentions']?.user_ids?.includes(mx.getSafeUserId());
-      if (!sender || !refEventId || !mention || Date.now() >= senderTs + lifetime) {
-        return;
-      }
-
-      const powerLevelsEvent = getStateEvent(room, StateEvent.RoomPowerLevels);
-      const powerLevels = getPowersLevelFromContent(powerLevelsEvent?.getContent());
-      const creators = getRoomCreatorsForRoomId(core, room.roomId);
-      const permissions = getRoomPermissionsAPI(creators, powerLevels);
-
-      const hasCallPermission = permissions.stateEvent(
-        StateEvent.GroupCallMemberPrefix,
-        mx.getSafeUserId()
-      );
-      if (!hasCallPermission) return;
-
-      const info: IncomingCallInfo = {
-        room,
-        sender,
-        senderTs,
-        lifetime,
-        intent:
-          'm.call.intent' in content && typeof content['m.call.intent'] === 'string'
-            ? content['m.call.intent']
-            : undefined,
-        notificationType,
-        refEventId,
-      };
-
-      setCallInfo(info);
+  const handleIgnore = useCallback(
+    (refEventId: EventId) => {
+      core.calls?.dismissIncoming(refEventId).catch(() => undefined);
     },
-    [mx, core]
+    [core]
   );
 
-  useEffect(() => {
-    mx.on(RoomEvent.Timeline, handleTimelineEvent);
-    return () => {
-      mx.removeListener(RoomEvent.Timeline, handleTimelineEvent);
-    };
-  }, [mx, handleTimelineEvent]);
-
-  const handleIgnore = useCallback(() => {
-    setCallInfo(undefined);
-  }, []);
-
   const handleReject = useCallback(
-    (room: RoomLike, eventId: string) => {
-      mx.sendEvent(room.roomId, EventType.RTCDecline, {
-        'm.relates_to': {
-          rel_type: RelationType.Reference,
-          event_id: eventId,
-        },
-      });
-      setCallInfo(undefined);
+    async (roomId: RoomId, refEventId: EventId) => {
+      try {
+        await core.calls?.decline(roomId, refEventId);
+      } finally {
+        await core.calls?.dismissIncoming(refEventId);
+      }
     },
-    [mx]
+    [core]
   );
 
   const handleAnswer = useCallback(
-    (room: RoomLike, video: boolean) => {
-      startCall(room, { microphone: true, video, sound: true });
-      setCallInfo(undefined);
-      navigateRoom(room.roomId);
+    async (roomId: RoomId, refEventId: EventId, video: boolean) => {
+      startCall(roomId, { microphone: true, video, sound: true });
+      await core.calls?.dismissIncoming(refEventId);
+      navigateRoom(roomId);
     },
-    [startCall, navigateRoom]
+    [core, startCall, navigateRoom]
   );
 
-  if (callInfo && callEmbed?.roomId === callInfo.room.roomId) {
+  if (!hasCallSupport(core) || !incoming || joined || callEmbed?.roomId === incoming.roomId) {
     return null;
   }
-  return !joined && callInfo ? (
+
+  return (
     <IncomingCall
-      dm={dm}
-      info={callInfo}
+      info={incoming}
       onIgnore={handleIgnore}
       onAnswer={handleAnswer}
       onReject={handleReject}
     />
-  ) : null;
+  );
 }
 
 function CallUtils({ embed }: { embed: CallEmbed }) {
@@ -361,6 +264,7 @@ function CallUtils({ embed }: { embed: CallEmbed }) {
 type CallEmbedProviderProps = {
   children?: ReactNode;
 };
+
 export function CallEmbedProvider({ children }: CallEmbedProviderProps) {
   const callEmbed = useAtomValue(callEmbedAtom);
   const callEmbedRef = useRef<HTMLDivElement>(null);

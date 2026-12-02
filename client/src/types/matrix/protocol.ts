@@ -23,25 +23,6 @@ export type IEventRelation = {
   key?: string;
 };
 
-export type IMentions = {
-  user_ids?: string[];
-  room?: boolean;
-};
-
-export type RTCNotificationType = 'ring' | 'notification';
-
-export type IRTCNotificationContent = {
-  'm.relates_to': {
-    event_id: string;
-    rel_type: string;
-  };
-  'm.mentions'?: IMentions;
-  notification_type: RTCNotificationType;
-  'm.call.intent'?: string;
-  sender_ts: number;
-  lifetime: number;
-};
-
 type ContentObject = Record<string, unknown>;
 
 export type IContent = ContentObject & {

@@ -7,7 +7,7 @@ import { useCallJoined } from './useCallEmbed';
 
 export const useCallSpeakers = (callEmbed: CallEmbed): Set<string> => {
   const [speakers, setSpeakers] = useState(new Set<string>());
-  const callMembers = useCoreCallMembers(callEmbed.room.roomId);
+  const callMembers = useCoreCallMembers(callEmbed.roomId);
   const joined = useCallJoined(callEmbed);
 
   const videoContainers = useMemo(() => {

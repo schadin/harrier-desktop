@@ -3,7 +3,6 @@ import React, { useState } from 'react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
 import { SequenceCard } from '../../components/sequence-card';
-import { useRequiredCoreRoomFromContext, useRoomId } from '../../hooks/useRoom';
 import { useRoomMembers } from '../../hooks/useRoomMembers';
 import { getMxIdLocalPart } from '../../utils/matrix';
 import { UserAvatar } from '../../components/user-avatar';
@@ -12,13 +11,12 @@ import { toMediaRef, useMediaSource } from '../../utils/coreMedia';
 import * as css from './styles.css';
 
 type CallMemberCardProps = {
+  roomId: string;
   member: CallParticipantView;
 };
-export function CallMemberCard({ member }: CallMemberCardProps) {
-  const roomId = useRoomId();
-  useRequiredCoreRoomFromContext();
-  const members = useRoomMembers(roomId);
 
+export function CallMemberCard({ roomId, member }: CallMemberCardProps) {
+  const members = useRoomMembers(roomId);
   const openUserProfile = useOpenUserRoomProfile();
 
   const { userId } = member;
@@ -67,9 +65,11 @@ export function CallMemberCard({ member }: CallMemberCardProps) {
 }
 
 export function CallMemberRenderer({
+  roomId,
   members,
   max = 4,
 }: {
+  roomId: string;
   members: readonly CallParticipantView[];
   max?: number;
 }) {
@@ -83,6 +83,7 @@ export function CallMemberRenderer({
       {truncatedMembers.map((member) => (
         <CallMemberCard
           key={member.memberId ?? `${member.userId}:${member.deviceId ?? ''}`}
+          roomId={roomId}
           member={member}
         />
       ))}
