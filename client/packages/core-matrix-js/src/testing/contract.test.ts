@@ -3,8 +3,11 @@ import {
   errorCases,
   notificationCases,
   notificationContractCases,
+  parseProfileDocument,
   presenceCases,
   receiptsTypingCases,
+  readOnlyProfileDocumentSources,
+  runProfileDocument,
   uploadCases,
   cryptoCases,
   verificationCases,
@@ -20,12 +23,41 @@ import {
   verificationSetupCases,
   type ContractSentEvent,
   type CoreContractHarness,
+  type ProfileHarness,
+  type ProfileTransportStub,
 } from '@harrier/core-contract-tests';
+import { afterEach, describe, it, vi } from 'vitest';
+import { createAuthOperations } from '../auth';
 import { createMatrixJsCore } from '../core';
 import { createMemorySecretStorageKeyStore } from '../secretStorageKeys';
 import { createSyncDriver, type SyncDriver } from './driver';
 
 let driver: SyncDriver | undefined;
+
+const installProfileTransport = (stubs: readonly ProfileTransportStub[]) => {
+  const remaining = [...stubs];
+  vi.stubGlobal(
+    'fetch',
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const index = remaining.findIndex(
+        (stub) => stub.method.toUpperCase() === method && url.endsWith(stub.path)
+      );
+      if (index < 0) {
+        return new Response(
+          JSON.stringify({ errcode: 'M_NOT_FOUND', error: `Нет заглушки для ${method} ${url}` }),
+          { status: 500, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      const [stub] = remaining.splice(index, 1);
+      return new Response(JSON.stringify(stub.body), {
+        status: stub.status ?? 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+  );
+};
 
 const matrixJsHarness: CoreContractHarness = {
   name: 'matrix-js',
@@ -96,6 +128,24 @@ const matrixJsHarness: CoreContractHarness = {
     driver = undefined;
   },
 };
+
+const matrixJsProfileHarness: ProfileHarness = {
+  ...matrixJsHarness,
+  authOperations: createAuthOperations(),
+  installProfileTransport,
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('core contract: matrix-js read-only profile', () => {
+  readOnlyProfileDocumentSources.forEach((source) => {
+    it(`runs ${source.path}`, async () => {
+      await runProfileDocument(matrixJsProfileHarness, parseProfileDocument(source.value));
+    });
+  });
+});
 
 runCoreContractSuite(matrixJsHarness, [
   ...roomsCases,
