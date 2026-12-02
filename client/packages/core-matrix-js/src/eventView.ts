@@ -1,4 +1,6 @@
 import type {
+  CallWidgetRoomEventView,
+  CallWidgetToDeviceEventView,
   DecryptionFailureCode,
   DecryptionFailureReason,
   JsonObject,
@@ -57,10 +59,16 @@ export const toMatrixEventView = (event: MatrixEvent): MatrixEventView => {
 };
 
 export const originalContentOf = (event: MatrixEvent): JsonObject =>
-  toPlainJsonObject(event.getOriginalContent());
+  toPlainJsonObject(
+    (event as MatrixEvent & { getOriginalContent?: () => unknown }).getOriginalContent?.() ??
+      event.getContent()
+  );
 
 export const editContentOf = (edit: MatrixEvent): JsonObject =>
-  toPlainJsonObject(edit.getOriginalContent<{ 'm.new_content'?: unknown }>()['m.new_content']);
+  toPlainJsonObject(
+    ((edit as MatrixEvent & { getOriginalContent?: <T>() => T }).getOriginalContent?.() ??
+      edit.getContent())['m.new_content' as keyof object]
+  );
 
 export const ENCRYPTED_CONTENT_FIELDS = new Set([
   'algorithm',
@@ -73,7 +81,10 @@ export const ENCRYPTED_CONTENT_FIELDS = new Set([
 export const effectiveContentOf = (event: MatrixEvent, edit?: MatrixEvent): JsonObject => {
   const content = edit ? editContentOf(edit) : originalContentOf(event);
   if (event.getWireType() !== 'm.room.encrypted') return content;
-  const wireContent = toPlainJsonObject(event.getWireContent());
+  const wireContent = toPlainJsonObject(
+    (event as MatrixEvent & { getWireContent?: () => unknown }).getWireContent?.() ??
+      event.getContent()
+  );
   Object.entries(wireContent).forEach(([key, value]) => {
     if (ENCRYPTED_CONTENT_FIELDS.has(key) || Object.prototype.hasOwnProperty.call(content, key)) {
       return;
@@ -101,3 +112,42 @@ export const toEventSource = (
     })
   ),
 });
+
+export const toCallWidgetRoomEventView = (event: MatrixEvent): CallWidgetRoomEventView => {
+  const effective = event.getEffectiveEvent();
+  const content = effectiveContentOf(event);
+  const unsignedRaw = (effective as { unsigned?: unknown }).unsigned;
+  const stateKey = (effective as { state_key?: unknown }).state_key;
+  const roomId = (effective as { room_id?: unknown }).room_id ?? event.getRoomId() ?? '';
+  const timestamp = (effective as { origin_server_ts?: unknown }).origin_server_ts;
+  const sender = event.getSender() ?? '';
+  return {
+    eventId: event.getId() ?? '',
+    roomId: typeof roomId === 'string' ? roomId : '',
+    sender,
+    type: event.getType(),
+    content,
+    timestamp:
+      typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : event.getTs(),
+    ...(typeof stateKey === 'string' ? { stateKey } : {}),
+    ...(unsignedRaw !== undefined ? { unsigned: toPlainJsonObject(unsignedRaw) } : {}),
+  };
+};
+
+export const toCallWidgetToDeviceEventView = (event: MatrixEvent): CallWidgetToDeviceEventView => ({
+  sender: event.getSender() ?? '',
+  type: event.getType(),
+  content: effectiveContentOf(event),
+});
+
+export type WidgetTerminalDecryption = 'clear' | 'decrypted';
+
+export const resolveWidgetTerminalDecryption = (
+  event: MatrixEvent
+): WidgetTerminalDecryption | null => {
+  if (event.isRedacted()) return event.isEncrypted() ? 'decrypted' : 'clear';
+  if (!event.isEncrypted()) return 'clear';
+  if (event.isDecryptionFailure()) return null;
+  if (event.getClearContent() !== null) return 'decrypted';
+  return null;
+};

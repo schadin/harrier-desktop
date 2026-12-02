@@ -16,7 +16,11 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { toPlainJsonObject } from '../plain';
+import {
+  resolveWidgetTerminalDecryption,
+  toCallWidgetRoomEventView,
+  toCallWidgetToDeviceEventView,
+} from '../eventView';
 
 type FeedHooks = {
   isLifecycleActive: () => boolean;
@@ -26,40 +30,13 @@ type FeedHooks = {
 type InternalChannel = 'timeline' | 'state' | 'to-device';
 
 const toRoomEventView = (event: MatrixEvent): CallWidgetRoomEventView | null => {
-  const effective = event.getEffectiveEvent() as unknown as Record<string, unknown>;
-  const roomId =
-    (typeof effective.room_id === 'string' ? effective.room_id : event.getRoomId()) ?? '';
-  const eventId =
-    event.getId() ?? (typeof effective.event_id === 'string' ? effective.event_id : '');
-  if (!roomId || !eventId) return null;
-  const content = toPlainJsonObject(effective.content);
-  const unsignedRaw = effective.unsigned;
-  const stateKey = effective.state_key;
-  const ts = effective.origin_server_ts;
-  const type = typeof effective.type === 'string' ? effective.type : event.getType();
-  return {
-    eventId,
-    roomId,
-    sender: event.getSender() ?? (typeof effective.sender === 'string' ? effective.sender : ''),
-    type,
-    content,
-    timestamp: typeof ts === 'number' && Number.isFinite(ts) ? ts : event.getTs(),
-    ...(typeof stateKey === 'string' ? { stateKey } : {}),
-    ...(unsignedRaw !== undefined ? { unsigned: toPlainJsonObject(unsignedRaw) } : {}),
-  };
+  const view = toCallWidgetRoomEventView(event);
+  if (!view.roomId || !view.eventId) return null;
+  return view;
 };
 
-const toToDeviceEventView = (event: MatrixEvent): CallWidgetToDeviceEventView => {
-  const effective = event.getEffectiveEvent() as unknown as Record<string, unknown>;
-  const type = typeof effective.type === 'string' ? effective.type : event.getType();
-  return {
-    sender: event.getSender() ?? '',
-    type,
-    content: toPlainJsonObject(effective.content),
-  };
-};
-
-const isRedacted = (event: MatrixEvent): boolean => event.isRedacted();
+const toToDeviceEventView = (event: MatrixEvent): CallWidgetToDeviceEventView =>
+  toCallWidgetToDeviceEventView(event);
 
 const seedReadMarkers = (client: MatrixClient): Record<string, string> => {
   const markers: Record<string, string> = {};
@@ -186,17 +163,9 @@ export function createCallWidgetSession(
     event: MatrixEvent,
     epoch: number
   ): Promise<'clear' | 'decrypted' | null> => {
-    if (isRedacted(event)) return event.isEncrypted() ? 'decrypted' : 'clear';
-    if (!event.isEncrypted()) return 'clear';
-
-    const terminalNow = (): 'clear' | 'decrypted' | null => {
-      if (event.isDecryptionFailure()) return null;
-      if (event.getClearContent() !== null) return 'decrypted';
-      return null;
-    };
-
-    const now = terminalNow();
+    const now = resolveWidgetTerminalDecryption(event);
     if (now) return now;
+    if (event.isRedacted() || !event.isEncrypted()) return now;
 
     const crypto = client.getCrypto?.();
     if (!crypto) return null;
@@ -210,7 +179,7 @@ export function createCallWidgetSession(
       return null;
     }
     if (!canPublish(epoch)) return null;
-    return terminalNow();
+    return resolveWidgetTerminalDecryption(event);
   };
 
   const enqueueTimelineLike = async (

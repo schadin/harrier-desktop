@@ -42,6 +42,7 @@ import {
   type IWidgetApiErrorResponseDataDetails,
 } from 'matrix-widget-api';
 import { normalizeMatrixError } from '../error';
+import { toCallWidgetRoomEventView } from '../eventView';
 import { toPlainJsonObject } from '../plain';
 import { getCallCapabilities } from './capabilities';
 
@@ -115,27 +116,8 @@ const normalizeDriverError = (cause: unknown): CoreError => {
   return attachWidgetData(normalized, cause);
 };
 
-const toRoomEventView = (event: MatrixEvent): CallWidgetRoomEventView => {
-  const effective = event.getEffectiveEvent();
-  const content = toPlainJsonObject(effective.content);
-  const unsignedRaw = (effective as { unsigned?: unknown }).unsigned;
-  const { state_key: stateKey } = effective as { state_key?: unknown };
-  const roomId = (effective as { room_id?: unknown }).room_id ?? event.getRoomId() ?? '';
-  const ts = (effective as { origin_server_ts?: unknown }).origin_server_ts;
-  return {
-    eventId: event.getId() ?? '',
-    roomId: typeof roomId === 'string' ? roomId : '',
-    sender: event.getSender() ?? '',
-    type:
-      typeof (effective as { type?: unknown }).type === 'string'
-        ? (effective as { type: string }).type
-        : event.getType(),
-    content,
-    timestamp: typeof ts === 'number' && Number.isFinite(ts) ? ts : event.getTs(),
-    ...(typeof stateKey === 'string' ? { stateKey } : {}),
-    ...(unsignedRaw !== undefined ? { unsigned: toPlainJsonObject(unsignedRaw) } : {}),
-  };
-};
+const toRoomEventView = (event: MatrixEvent): CallWidgetRoomEventView =>
+  toCallWidgetRoomEventView(event);
 
 const toWidgetErrorView = (error: CoreError): CallWidgetErrorView | undefined => {
   const { data } = error;

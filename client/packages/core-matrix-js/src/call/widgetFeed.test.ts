@@ -74,7 +74,12 @@ const makeEvent = (opts: EvOpts = {}) => {
     },
     getEffectiveEvent: () => effective(),
     getContent: () => effective().content,
-    getWireContent: () => effective().content,
+    getWireContent: () =>
+      opts.encrypted ? opts.content ?? { ciphertext: 'x' } : opts.content ?? { body: 'hi' },
+    getOriginalContent: () =>
+      opts.encrypted && !decrypted
+        ? opts.content ?? { ciphertext: 'x' }
+        : opts.content ?? { body: 'hi' },
     isRedacted: () => opts.redacted === true,
     getRelation: () => opts.relation,
     replyEventId: opts.replyEventId,
@@ -427,5 +432,71 @@ describe('widgetFeed', () => {
       setTimeout(r, 20);
     });
     expect(session.feed.getSnapshot().value.items).toHaveLength(0);
+  });
+
+  it('dedupes same state event from timeline and RoomStateEvent.Events into one state item', async () => {
+    const marker = makeEvent({ id: '$m', roomId: '!r:e' });
+    const room = makeRoom('!r:e', [marker]);
+    const client = makeClient([room]);
+    const session = createSession(client, '!r:e');
+
+    const stateEv = makeEvent({
+      id: '$st1',
+      roomId: '!r:e',
+      type: 'm.room.topic',
+      stateKey: '',
+      content: { topic: 'T' },
+      ts: 2,
+    });
+    room.getLiveTimeline().getEvents().push(stateEv);
+    (client as any).emit(ClientEvent.Event, stateEv, room, false, false, { liveEvent: true });
+    (client as any).emit(RoomStateEvent.Events, stateEv);
+    await waitFor(() => expect(session.feed.getSnapshot().value.items).toHaveLength(1));
+    expect(session.feed.getSnapshot().value.items[0]).toMatchObject({
+      kind: 'state',
+      event: { eventId: '$st1' },
+    });
+  });
+
+  it('keeps markers and feeds independent across two sessions', async () => {
+    const m = makeEvent({ id: '$m', roomId: '!r:e', ts: 1 });
+    const room = makeRoom('!r:e', [m]);
+    const client = makeClient([room]);
+    const s1 = createSession(client, '!r:e');
+    const s2 = createSession(client, '!r:e');
+
+    const e2 = makeEvent({ id: '$e2', roomId: '!r:e', ts: 2 });
+    room.getLiveTimeline().getEvents().push(e2);
+    (client as any).emit(ClientEvent.Event, e2, room, false, false, { liveEvent: true });
+    await waitFor(() => expect(s1.feed.getSnapshot().value.items).toHaveLength(1));
+    await waitFor(() => expect(s2.feed.getSnapshot().value.items).toHaveLength(1));
+
+    const key1 = s1.feed.getSnapshot().value.items[0].key;
+    s1.acknowledgeFeed([key1]);
+    expect(s1.feed.getSnapshot().value.items).toHaveLength(0);
+    expect(s2.feed.getSnapshot().value.items).toHaveLength(1);
+    expect(s1.feed.getSnapshot().value.readMarkers['!r:e']).toBe('$e2');
+    expect(s2.feed.getSnapshot().value.readMarkers['!r:e']).toBe('$e2');
+  });
+
+  it('dispose does not publish terminal snapshot and acknowledge becomes no-op', async () => {
+    const marker = makeEvent({ id: '$m', roomId: '!r:e' });
+    const room = makeRoom('!r:e', [marker]);
+    const client = makeClient([room]);
+    const session = createSession(client, '!r:e');
+
+    const e2 = makeEvent({ id: '$e2', roomId: '!r:e', ts: 2 });
+    room.getLiveTimeline().getEvents().push(e2);
+    (client as any).emit(ClientEvent.Event, e2, room, false, false, { liveEvent: true });
+    await waitFor(() => expect(session.feed.getSnapshot().value.items).toHaveLength(1));
+
+    const before = session.feed.getSnapshot();
+    const { key } = before.value.items[0];
+    session.dispose();
+    expect(session.feed.getSnapshot()).toBe(before);
+
+    session.acknowledgeFeed([key]);
+    expect(session.feed.getSnapshot()).toBe(before);
+    expect(session.feed.getSnapshot().value.items).toHaveLength(1);
   });
 });
