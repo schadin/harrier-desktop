@@ -153,9 +153,7 @@ describe('core contract boundary', () => {
     expect(source).toContain('unwrapCoreResult(core.rooms.kick(roomId, userId))');
     expect(source).toContain('unwrapCoreResult(core.rooms.kick(roomId, userId, getReason()))');
     expect(source).toContain('unwrapCoreResult(core.rooms.ban(roomId, userId, getReason()))');
-    expect(source).toContain(
-      'unwrapCoreResult(core.rooms.invite(roomId, userId, getReason()))'
-    );
+    expect(source).toContain('unwrapCoreResult(core.rooms.invite(roomId, userId, getReason()))');
     expect(source).toContain('const reason = reasonInputRef.current?.value.trim() || undefined;');
     expect(source).toContain("reasonInputRef.current.value = '';");
     expect(source).toContain('if (!canBan && !canKick && !canInvite) return null;');
