@@ -16,12 +16,8 @@ import {
 import FocusTrap from 'focus-trap-react';
 import React, { MouseEventHandler, ReactNode, useCallback, useEffect, useState } from 'react';
 import type { HarrierCore } from '@harrier/core';
-import {
-  clearCacheAndReload,
-  clearLoginData,
-  initClient,
-  logoutClient,
-} from '../../../client/initMatrix';
+import { clearCacheAndReload, clearLoginData, logoutClient } from '../../../client/initMatrix';
+import { runtime } from '../../../client/runtime/app';
 import { SplashScreen } from '../../components/splash-screen';
 import { ServerConfigsLoader } from '../../components/ServerConfigsLoader';
 import { CapabilitiesProvider } from '../../hooks/useCapabilities';
@@ -32,7 +28,6 @@ import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { useSyncState } from '../../hooks/useSyncState';
 import { stopPropagation } from '../../utils/keyboard';
 import { SyncStatus } from './SyncStatus';
-import { getFallbackSession } from '../../state/sessions';
 import { AutoDiscovery } from './AutoDiscovery';
 
 function ClientRootLoading() {
@@ -125,7 +120,7 @@ const useLogoutListener = (core?: HarrierCore) => {
   useEffect(
     () =>
       core?.auth.onLoggedOut(() => {
-        window.localStorage.clear();
+        runtime.sessionStore.clear();
         window.location.reload();
       }),
     [core]
@@ -137,15 +132,15 @@ type ClientRootProps = {
 };
 export function ClientRoot({ children }: ClientRootProps) {
   const [loading, setLoading] = useState(true);
-  const { baseUrl, userId } = getFallbackSession() ?? {};
+  const { baseUrl, userId } = runtime.sessionStore.read() ?? {};
 
   const [loadState, loadMatrix] = useAsyncCallback<HarrierCore, Error, []>(
     useCallback(() => {
-      const session = getFallbackSession();
+      const session = runtime.sessionStore.read();
       if (!session) {
         throw new Error('No session Found!');
       }
-      return initClient(session);
+      return runtime.initClient(session);
     }, [])
   );
   const core = loadState.status === AsyncStatus.Success ? loadState.data : undefined;

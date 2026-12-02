@@ -48,11 +48,45 @@ export const CORE_SESSION_KEY_PREFIX: Record<CoreEngine, string> = {
   rust: 'harrier_rust_',
 };
 
+const createSessionKeys = (engine: CoreEngine): CoreSessionKeys => {
+  const prefix = CORE_SESSION_KEY_PREFIX[engine];
+  return {
+    baseUrl: `${prefix}hs_base_url`,
+    accessToken: `${prefix}access_token`,
+    userId: `${prefix}user_id`,
+    deviceId: `${prefix}device_id`,
+  };
+};
+
 /** Builds the session store of `engine` over `storage`. */
 export function createCoreSessionStore(
   engine: CoreEngine,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars, no-unused-vars -- заготовка
   storage: CoreStorage = globalThis.localStorage
 ): CoreSessionStore {
-  throw new Error(`runtime: createCoreSessionStore is not implemented (engine: ${engine})`);
+  const keys = createSessionKeys(engine);
+
+  return {
+    engine,
+    keys,
+    read() {
+      const baseUrl = storage.getItem(keys.baseUrl);
+      const accessToken = storage.getItem(keys.accessToken);
+      const userId = storage.getItem(keys.userId);
+      const deviceId = storage.getItem(keys.deviceId);
+      if (!baseUrl || !accessToken || !userId || !deviceId) return undefined;
+      return { baseUrl, accessToken, userId, deviceId };
+    },
+    save(session) {
+      storage.setItem(keys.baseUrl, session.baseUrl);
+      storage.setItem(keys.accessToken, session.accessToken);
+      storage.setItem(keys.userId, session.userId);
+      storage.setItem(keys.deviceId, session.deviceId);
+    },
+    clear() {
+      storage.removeItem(keys.baseUrl);
+      storage.removeItem(keys.accessToken);
+      storage.removeItem(keys.userId);
+      storage.removeItem(keys.deviceId);
+    },
+  };
 }

@@ -1,7 +1,7 @@
 import { CoreError, type LoginResponseView } from '@harrier/core';
-import { createAuthOperations } from '@harrier/core-matrix-js';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { runtime } from '../../../../client/runtime/app';
 import { ClientConfig, clientAllowedServer } from '../../../hooks/useClientConfig';
 import {
   deleteAfterLoginRedirectPath,
@@ -15,15 +15,13 @@ export enum GetBaseUrlError {
   NotFound = 'NotFound',
 }
 
-const authOperations = createAuthOperations();
-
 export const factoryGetBaseUrl = (clientConfig: ClientConfig, server: string) => {
   const getBaseUrl = async (): Promise<string> => {
     if (!clientAllowedServer(clientConfig, server)) {
       throw new Error(GetBaseUrlError.NotAllow);
     }
 
-    const discovery = await authOperations.discover(server);
+    const discovery = await runtime.auth.discover(server);
     if (!discovery.ok || !discovery.value) {
       throw new Error(GetBaseUrlError.NotFound);
     }
@@ -61,7 +59,7 @@ export const login = async (
     throw new CoreError('unknown', errcode, false, undefined, errcode);
   }
 
-  const result = await authOperations.login(url, data);
+  const result = await runtime.auth.login(url, data);
   if (!result.ok) throw result.error;
   return { baseUrl: url, response: result.value };
 };

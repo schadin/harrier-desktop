@@ -1,7 +1,7 @@
 import { Avatar, AvatarImage, Box, Button, Text } from 'folds';
 import type { IdentityProviderView, SsoActionView } from '@harrier/core';
-import { createAuthOperations } from '@harrier/core-matrix-js';
 import React from 'react';
+import { runtime } from '../../../client/runtime/app';
 import { useAutoDiscoveryInfo } from '../../hooks/useAutoDiscoveryInfo';
 
 type SSOLoginProps = {
@@ -10,18 +10,15 @@ type SSOLoginProps = {
   action?: SsoActionView;
   saveScreenSpace?: boolean;
 };
-const authOperations = createAuthOperations();
 
 export function SSOLogin({ providers, redirectUrl, action, saveScreenSpace }: SSOLoginProps) {
   const discovery = useAutoDiscoveryInfo();
   const baseUrl = discovery['m.homeserver'].base_url;
   const getSSOIdUrl = (ssoId?: string): string =>
-    authOperations.ssoUrl(baseUrl, redirectUrl, ssoId, action) ?? '';
+    runtime.auth.ssoUrl(baseUrl, redirectUrl, ssoId, action) ?? '';
 
   const withoutIcon = providers
-    ? providers.find(
-        (provider) => !provider.icon || !authOperations.mediaUrl(baseUrl, provider.icon)
-      )
+    ? providers.find((provider) => !provider.icon || !runtime.auth.mediaUrl(baseUrl, provider.icon))
     : true;
 
   const renderAsIcons = withoutIcon ? false : saveScreenSpace && providers && providers.length > 2;
@@ -31,7 +28,7 @@ export function SSOLogin({ providers, redirectUrl, action, saveScreenSpace }: SS
       {providers ? (
         providers.map((provider) => {
           const { id, name, icon } = provider;
-          const iconUrl = icon && authOperations.mediaUrl(baseUrl, icon);
+          const iconUrl = icon && runtime.auth.mediaUrl(baseUrl, icon);
 
           const buttonTitle = `Continue with ${name}`;
 

@@ -1,5 +1,11 @@
 import type { AuthOperations as CoreAuthOperations, HarrierCore } from '@harrier/core';
-import type { CoreTransport } from '@harrier/core-tauri';
+import {
+  createTauriAuthOperations,
+  createTauriCore,
+  restoreTauriSession,
+  type CoreTransport,
+} from '@harrier/core-tauri';
+import { createAuthOperations, createMatrixJsCoreFromSession } from '@harrier/core-matrix-js';
 
 import { resolveCoreEngine, type CoreEngine } from './engine';
 import {
@@ -8,6 +14,7 @@ import {
   type CoreSessionStore,
   type CoreStorage,
 } from './sessionStore';
+import { createTauriTransport } from './transport';
 
 export * from './engine';
 export * from './sessionStore';
@@ -52,16 +59,25 @@ type EngineAdapters = {
  * JS branch. It binds `createAuthOperations` and `createMatrixJsCoreFromSession`
  * from `@harrier/core-matrix-js` to the runtime contract.
  */
-const createJsAdapters = (): EngineAdapters => {
-  throw new Error('runtime: JS adapters are not implemented');
-};
+const createJsAdapters = (): EngineAdapters => ({
+  auth: createAuthOperations(),
+  initClient: (session) => createMatrixJsCoreFromSession(session),
+});
 
 /**
  * Rust branch. It binds `createTauriAuthOperations`, `createTauriCore` and
  * `restoreTauriSession` from `@harrier/core-tauri` to the runtime contract.
  */
 const createRustAdapters = (transport: CoreTransport | undefined): EngineAdapters => {
-  throw new Error(`runtime: Rust adapters are not implemented (${String(transport)})`);
+  const bridge = transport ?? createTauriTransport();
+  return {
+    auth: createTauriAuthOperations(bridge),
+    async initClient(session) {
+      const restored = await restoreTauriSession(bridge, session);
+      if (!restored.ok) throw restored.error;
+      return createTauriCore(bridge);
+    },
+  };
 };
 
 /** Creates the runtime of the build configuration. */

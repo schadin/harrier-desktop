@@ -1,5 +1,5 @@
 import { ReactNode, useCallback, useEffect } from 'react';
-import { createAuthOperations } from '@harrier/core-matrix-js';
+import { runtime } from '../../client/runtime/app';
 import { AsyncStatus, useAsyncCallback } from '../hooks/useAsyncCallback';
 import { useAutoDiscoveryInfo } from '../hooks/useAutoDiscoveryInfo';
 import {
@@ -8,8 +8,6 @@ import {
   RegisterFlowsResponse,
   parseRegisterErrResp,
 } from '../hooks/useAuthFlows';
-
-const authOperations = createAuthOperations();
 
 type AuthFlowsLoaderProps = {
   fallback?: () => ReactNode;
@@ -23,8 +21,8 @@ export function AuthFlowsLoader({ fallback, error, children }: AuthFlowsLoaderPr
   const [state, load] = useAsyncCallback(
     useCallback(async () => {
       const [loginResult, registerResult] = await Promise.allSettled([
-        authOperations.loginFlows(baseUrl),
-        authOperations.register(baseUrl, {}),
+        runtime.auth.loginFlows(baseUrl),
+        runtime.auth.register(baseUrl, {}),
       ]);
       if (loginResult.status === 'rejected') throw loginResult.reason;
       if (!loginResult.value.ok) throw loginResult.value.error;

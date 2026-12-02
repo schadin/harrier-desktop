@@ -32,7 +32,12 @@ export class CoreEngineConfigError extends Error {
  * `rust` is a configuration error.
  */
 export function parseCoreEngine(value: string | undefined): CoreEngine {
-  throw new Error(`runtime: parseCoreEngine is not implemented (value: ${value})`);
+  if (value === undefined || value === '') return 'js';
+  if (value === 'js' || value === 'rust') return value;
+  throw new CoreEngineConfigError(
+    'unknown-engine',
+    `Unknown core engine "${value}": expected "js" or "rust".`
+  );
 }
 
 /**
@@ -41,7 +46,13 @@ export function parseCoreEngine(value: string | undefined): CoreEngine {
  * Dev builds may use `rust`. The check runs before any adapter is created.
  */
 export function assertCoreEngineBuild(engine: CoreEngine, prod: boolean): CoreEngine {
-  throw new Error(`runtime: assertCoreEngineBuild is not implemented (${engine}, ${prod})`);
+  if (prod && engine === 'rust') {
+    throw new CoreEngineConfigError(
+      'rust-in-production',
+      'The rust core engine is not allowed in a production build: phase 1 ships the read-only engine in development builds only.'
+    );
+  }
+  return engine;
 }
 
 /**
@@ -53,5 +64,5 @@ export function resolveCoreEngine(
   value: string | undefined = import.meta.env.VITE_HARRIER_CORE_ENGINE,
   prod: boolean = import.meta.env.PROD
 ): CoreEngine {
-  throw new Error(`runtime: resolveCoreEngine is not implemented (${value}, ${prod})`);
+  return assertCoreEngineBuild(parseCoreEngine(value), prod);
 }

@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { wasm } from '@rollup/plugin-wasm';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
@@ -78,6 +78,18 @@ function serverMatrixSdkCryptoWasm(wasmFilePath) {
   };
 }
 
+const coreEngineGuard = {
+  name: 'harrier-core-engine-guard',
+  config(_config, env) {
+    if (env.command !== 'build') return;
+    if (loadEnv(env.mode, process.cwd(), '').VITE_HARRIER_CORE_ENGINE === 'rust') {
+      throw new Error(
+        'VITE_HARRIER_CORE_ENGINE=rust is not allowed in a production build: the read-only Rust engine works in development builds only.'
+      );
+    }
+  },
+};
+
 export default defineConfig({
   appType: 'spa',
   publicDir: false,
@@ -94,6 +106,7 @@ export default defineConfig({
     },
   },
   plugins: [
+    coreEngineGuard,
     serverMatrixSdkCryptoWasm('/node_modules/.vite/deps/pkg/matrix_sdk_crypto_wasm_bg.wasm'),
     topLevelAwait({
       // The export name of top-level await promise for each chunk module
