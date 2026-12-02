@@ -75,6 +75,7 @@ import { notifySendError } from '../../../utils/send';
 import { unwrapCoreResult } from '../../../utils/coreRoomActions';
 import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
 import { useRoomPinnedEvents } from '../../../hooks/useRoomPinnedEvents';
+import { canWrite } from '../../../utils/readOnlyCapabilities';
 import { MemberPowerTag, StateEvent } from '../../../../types/matrix/room';
 import { PowerIcon } from '../../../components/power';
 import colorMXID from '../../../../util/colorMXID';
@@ -88,7 +89,9 @@ type MessageQuickReactionsProps = {
 export const MessageQuickReactions = as<'div', MessageQuickReactionsProps>(
   ({ onReaction, ...props }, ref) => {
     const recentEmojis = useRecentEmoji(4);
+    const core = useCore();
 
+    if (!canWrite(core.capabilities, 'reaction')) return <span />;
     if (recentEmojis.length === 0) return <span />;
     return (
       <>
@@ -465,6 +468,8 @@ export const MessageDeleteItem = as<
     setOpen(false);
     onClose?.();
   };
+
+  if (!canWrite(core.capabilities, 'redaction')) return null;
 
   return (
     <>

@@ -20,12 +20,16 @@ import { stopPropagation } from '../../utils/keyboard';
 import { isRoomAlias, isRoomId } from '../../utils/matrix';
 import { parseMatrixToRoom, parseMatrixToRoomEvent, testMatrixTo } from '../../plugins/matrix-to';
 import { tryDecodeURIComponent } from '../../utils/dom';
+import { useCore } from '../../hooks/useCore';
+import { canWrite } from '../../utils/readOnlyCapabilities';
 
 type JoinAddressProps = {
   onOpen: (roomIdOrAlias: string, via?: string[], eventId?: string) => void;
   onCancel: () => void;
 };
 export function JoinAddressPrompt({ onOpen, onCancel }: JoinAddressProps) {
+  const core = useCore();
+  const readOnly = !canWrite(core.capabilities, 'room-join');
   const [invalid, setInvalid] = useState(false);
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
@@ -119,7 +123,7 @@ export function JoinAddressPrompt({ onOpen, onCancel }: JoinAddressProps) {
                   </Text>
                 )}
               </Box>
-              <Button type="submit" variant="Primary">
+              <Button type="submit" variant="Primary" disabled={readOnly}>
                 <Text size="B400">Open</Text>
               </Button>
             </Box>

@@ -20,6 +20,7 @@ import { CoreError } from '@harrier/core';
 import { useCore } from '../../hooks/useCore';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { stopPropagation } from '../../utils/keyboard';
+import { canWrite } from '../../utils/readOnlyCapabilities';
 
 type LeaveRoomPromptProps = {
   roomId: string;
@@ -28,6 +29,7 @@ type LeaveRoomPromptProps = {
 };
 export function LeaveRoomPrompt({ roomId, onDone, onCancel }: LeaveRoomPromptProps) {
   const core = useCore();
+  const readOnly = !canWrite(core.capabilities, 'room-leave');
 
   const [leaveState, leaveRoom] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
@@ -86,6 +88,7 @@ export function LeaveRoomPrompt({ roomId, onDone, onCancel }: LeaveRoomPromptPro
                 type="submit"
                 variant="Critical"
                 onClick={handleLeave}
+                disabled={readOnly}
                 before={
                   leaveState.status === AsyncStatus.Loading ? (
                     <Spinner fill="Solid" variant="Critical" size="200" />

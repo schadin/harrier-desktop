@@ -43,6 +43,7 @@ import { RoomType } from '../../../types/matrix/room';
 import { CreateRoomTypeSelector } from '../../components/create-room/CreateRoomTypeSelector';
 import { getRoomIconSrc } from '../../utils/room';
 import { getCoreErrorData } from '../../utils/coreRoomActions';
+import { canWrite } from '../../utils/readOnlyCapabilities';
 import { JoinRule } from '../../components/JoinRulesSwitcher';
 
 const getCreateRoomAccessToIcon = (access: CreateRoomAccess, type?: CreateRoomType) => {
@@ -114,7 +115,8 @@ export function CreateRoomForm({
   const loading = createState.status === AsyncStatus.Loading;
   const error = createState.status === AsyncStatus.Error ? createState.error : undefined;
   const retryAfterMs = getCoreErrorData(error)?.retry_after_ms;
-  const disabled = createState.status === AsyncStatus.Loading;
+  const disabled =
+    createState.status === AsyncStatus.Loading || !canWrite(core.capabilities, 'room-create');
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
     evt.preventDefault();
