@@ -2,5 +2,6 @@ experiment
 dist
 node_modules
 devAssets
+/target
 
 .DS_Store

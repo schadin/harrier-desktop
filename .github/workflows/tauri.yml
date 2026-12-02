@@ -23,7 +23,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
       - name: Install client dependencies
         run: cd client && npm ci
       - name: Install tauri dependencies
@@ -42,18 +42,18 @@ jobs:
           echo "${Env:TAURI_VERSION}"
         shell: pwsh
       - name: Move msi
-        run: Move-Item "src-tauri\target\release\bundle\msi\Harrier_${{ env.TAURI_VERSION }}_x64_en-US.msi" "src-tauri\target\release\bundle\msi\Harrier_desktop-x86_64.msi"
+        run: Move-Item "target\release\bundle\msi\Harrier_${{ env.TAURI_VERSION }}_x64_en-US.msi" "target\release\bundle\msi\Harrier_desktop-x86_64.msi"
         shell: pwsh
       - name: Create Windows zip archive
-        run: Compress-Archive -Path "src-tauri\target\release\bundle\msi\Harrier_desktop-x86_64.msi" -DestinationPath "src-tauri\target\release\bundle\Harrier_desktop-x86_64.zip" -Force
+        run: Compress-Archive -Path "target\release\bundle\msi\Harrier_desktop-x86_64.msi" -DestinationPath "target\release\bundle\Harrier_desktop-x86_64.zip" -Force
         shell: pwsh
       - name: Upload tagged release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            src-tauri/target/release/bundle/msi/Harrier_desktop-x86_64.msi
-            src-tauri/target/release/bundle/Harrier_desktop-x86_64.zip
+            target/release/bundle/msi/Harrier_desktop-x86_64.msi
+            target/release/bundle/Harrier_desktop-x86_64.zip
 
   # Linux-x86_64
   linux-x86_64:
@@ -85,16 +85,16 @@ jobs:
         id: vars
         run: echo "tag=$(jq .version src-tauri/tauri.conf.json | tr -d '"')" >> $GITHUB_OUTPUT
       - name: Move deb
-        run: mv "src-tauri/target/release/bundle/deb/Harrier_${{ steps.vars.outputs.tag }}_amd64.deb" "src-tauri/target/release/bundle/deb/Harrier_desktop-x86_64.deb"
+        run: mv "target/release/bundle/deb/Harrier_${{ steps.vars.outputs.tag }}_amd64.deb" "target/release/bundle/deb/Harrier_desktop-x86_64.deb"
       - name: Move AppImage
-        run: mv "src-tauri/target/release/bundle/appimage/Harrier_${{ steps.vars.outputs.tag }}_amd64.AppImage" "src-tauri/target/release/bundle/appimage/Harrier_desktop-x86_64.AppImage"
+        run: mv "target/release/bundle/appimage/Harrier_${{ steps.vars.outputs.tag }}_amd64.AppImage" "target/release/bundle/appimage/Harrier_desktop-x86_64.AppImage"
       - name: Upload tagged release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            src-tauri/target/release/bundle/deb/Harrier_desktop-x86_64.deb
-            src-tauri/target/release/bundle/appimage/Harrier_desktop-x86_64.AppImage
+            target/release/bundle/deb/Harrier_desktop-x86_64.deb
+            target/release/bundle/appimage/Harrier_desktop-x86_64.AppImage
 
   # macos-universal
   macos-universal:
@@ -117,7 +117,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
       - name: Install client dependencies
         run: cd client && npm ci
       - name: Install tauri dependencies
@@ -133,13 +133,13 @@ jobs:
         id: vars
         run: echo "tag=$(jq .version src-tauri/tauri.conf.json | tr -d '"')" >> $GITHUB_OUTPUT
       - name: Move dmg
-        run: mv "src-tauri/target/universal-apple-darwin/release/bundle/dmg/Harrier_${{ steps.vars.outputs.tag }}_universal.dmg" "src-tauri/target/universal-apple-darwin/release/bundle/dmg/Harrier_desktop-universal.dmg"
+        run: mv "target/universal-apple-darwin/release/bundle/dmg/Harrier_${{ steps.vars.outputs.tag }}_universal.dmg" "target/universal-apple-darwin/release/bundle/dmg/Harrier_desktop-universal.dmg"
       - name: Move app.tar.gz
-        run: mv "src-tauri/target/universal-apple-darwin/release/bundle/macos/Harrier.app.tar.gz" "src-tauri/target/universal-apple-darwin/release/bundle/macos/Harrier_desktop-universal.app.tar.gz"
+        run: mv "target/universal-apple-darwin/release/bundle/macos/Harrier.app.tar.gz" "target/universal-apple-darwin/release/bundle/macos/Harrier_desktop-universal.app.tar.gz"
       - name: Upload tagged release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/Harrier_desktop-universal.dmg
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/Harrier_desktop-universal.app.tar.gz
+            target/universal-apple-darwin/release/bundle/dmg/Harrier_desktop-universal.dmg
+            target/universal-apple-darwin/release/bundle/macos/Harrier_desktop-universal.app.tar.gz

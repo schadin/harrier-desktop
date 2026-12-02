@@ -1,0 +1,23 @@
+[package]
+name = "harrier-core"
+version = "0.1.0"
+description = "Ядро Harrier: DTO, ошибки и доступ к Matrix"
+license = "AGPL-3.0-only"
+repository = "https://github.com/schadin/harrier-desktop"
+edition = "2021"
+rust-version = "1.96"
+
+[lib]
+name = "harrier_core"
+path = "src/lib.rs"
+
+[dependencies]
+matrix-sdk = { version = "=0.20.0", default-features = false, features = ["rustls-aws-lc-rs"] }
+matrix-sdk-ui = { version = "=0.20.0", default-features = false, features = ["rustls-aws-lc-rs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
+specta-serde = "0.0.15"
+specta-typescript = "0.0.15"
+thiserror = "2"
+tracing = "0.1"

@@ -139,9 +139,8 @@ fn ayatana_has_activate_signal(air: *mut libappindicator::_AppIndicator) -> bool
     use gtk::glib::translate::{FromGlibPtrNone, IntoGlib};
     use gtk::glib::ObjectExt;
 
-    let obj = unsafe {
-        gtk::glib::Object::from_glib_none(air as *mut gtk::glib::gobject_ffi::GObject)
-    };
+    let obj =
+        unsafe { gtk::glib::Object::from_glib_none(air as *mut gtk::glib::gobject_ffi::GObject) };
     let gtype = obj.type_().into_glib();
     unsafe { g_signal_lookup(b"activate\0".as_ptr() as *const _, gtype) != 0 }
 }
