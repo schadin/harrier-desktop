@@ -21,3 +21,8 @@ specta-serde = "0.0.15"
 specta-typescript = "0.0.15"
 thiserror = "2"
 tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+wiremock = "0.6"

@@ -2,11 +2,17 @@
 
 #![forbid(unsafe_code)]
 
+pub mod core;
 pub mod error;
 pub mod exports;
 pub mod json;
+pub mod session;
+pub mod snapshot;
+pub mod sync;
 pub mod views;
 
+pub use core::{CoreCapabilities, HarrierCore};
 pub use error::{CoreError, CoreErrorCode};
 pub use json::{JsonObject, JsonValue};
+pub use snapshot::{Snapshot, SnapshotStore, Subscription};
 pub use views::*;
