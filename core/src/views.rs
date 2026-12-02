@@ -4,6 +4,37 @@ use serde::{Deserialize, Serialize};
 
 use crate::json::JsonObject;
 
+/// Список строк только для чтения в TypeScript-контракте.
+struct ReadonlyStringList;
+
+impl specta::Type for ReadonlyStringList {
+    fn definition(_types: &mut specta::Types) -> specta::datatype::DataType {
+        specta::datatype::DataType::Reference(specta_typescript::define("readonly string[]"))
+    }
+}
+
+/// Список событий реакции только для чтения в TypeScript-контракте.
+struct ReadonlyReactionEventList;
+
+impl specta::Type for ReadonlyReactionEventList {
+    fn definition(_types: &mut specta::Types) -> specta::datatype::DataType {
+        specta::datatype::DataType::Reference(specta_typescript::define(
+            "readonly ReactionEventView[]",
+        ))
+    }
+}
+
+/// Список реакций только для чтения в TypeScript-контракте.
+struct ReadonlyReactionCountList;
+
+impl specta::Type for ReadonlyReactionCountList {
+    fn definition(_types: &mut specta::Types) -> specta::datatype::DataType {
+        specta::datatype::DataType::Reference(specta_typescript::define(
+            "readonly ReactionCountView[]",
+        ))
+    }
+}
+
 /// Идентификатор комнаты Matrix.
 pub type RoomId = String;
 /// Идентификатор события Matrix.
@@ -268,6 +299,58 @@ pub enum DecryptionFailureReason {
     Unknown,
 }
 
+/// Вид вложения сообщения.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageAttachmentKind {
+    /// Изображение.
+    Image,
+    /// Видео.
+    Video,
+    /// Аудио.
+    Audio,
+    /// Файл.
+    File,
+    /// Местоположение.
+    Location,
+}
+
+/// Вложение сообщения.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageAttachmentView {
+    /// Вид вложения.
+    pub kind: MessageAttachmentKind,
+    /// Ссылка Matrix на содержимое.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mxc_url: Option<String>,
+    /// Имя файла.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    /// MIME-тип.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mimetype: Option<String>,
+    /// Размер в байтах.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(type = specta_typescript::Number)]
+    pub size: Option<u64>,
+    /// Ширина.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(type = specta_typescript::Number)]
+    pub width: Option<u64>,
+    /// Высота.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(type = specta_typescript::Number)]
+    pub height: Option<u64>,
+    /// Длительность.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(type = specta_typescript::Number)]
+    pub duration: Option<u64>,
+    /// Географическая ссылка.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geo_uri: Option<String>,
+}
+
 /// Содержимое сообщения.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -282,8 +365,63 @@ pub struct MessageContentView {
     /// Формат текста.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Вложение сообщения.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<MessageAttachmentView>,
     /// Исходное содержимое события.
     pub raw: JsonObject,
+}
+
+/// Связь события с другим событием.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineRelationView {
+    /// Тип связи.
+    pub rel_type: String,
+    /// Идентификатор события из связи.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<EventId>,
+    /// Ключ связи.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Идентификатор события ответа.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<EventId>,
+}
+
+/// Отдельная реакция на событие.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionEventView {
+    /// Идентификатор события реакции.
+    pub event_id: EventId,
+    /// Отправитель реакции.
+    pub sender: UserId,
+    /// Ключ реакции.
+    pub key: String,
+    /// Короткий код реакции.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcode: Option<String>,
+}
+
+/// Сводка реакций по ключу.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionCountView {
+    /// Ключ реакции.
+    pub key: String,
+    /// Число отправителей.
+    #[specta(type = specta_typescript::Number)]
+    pub count: u64,
+    /// Отправители реакции.
+    #[specta(type = ReadonlyStringList)]
+    pub senders: Vec<UserId>,
+    /// Короткий код реакции.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcode: Option<String>,
+    /// События реакции.
+    #[specta(type = ReadonlyReactionEventList)]
+    pub events: Vec<ReactionEventView>,
 }
 
 /// Элемент таймлайна. Тег `kind` задаёт вариант.
@@ -309,6 +447,13 @@ pub enum TimelineItem {
         event_type: String,
         /// Короткий текст для списка.
         preview: String,
+        /// Связь события с другим событием.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        relation: Option<TimelineRelationView>,
+        /// Сводки реакций на событие.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyReactionCountList)]
+        reactions: Option<Vec<ReactionCountView>>,
         /// Содержимое сообщения.
         content: MessageContentView,
         /// Статус отправки.
@@ -325,6 +470,13 @@ pub enum TimelineItem {
         /// Идентификатор события, на которое отвечают.
         #[serde(skip_serializing_if = "Option::is_none")]
         reply_to: Option<EventId>,
+        /// Идентификаторы пользователей с отметкой о прочтении.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyStringList)]
+        read_by: Option<Vec<UserId>>,
+        /// Идентификатор корневого события ветки.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thread_root: Option<EventId>,
     },
     /// Стикер.
     Sticker {
@@ -341,6 +493,13 @@ pub enum TimelineItem {
         event_type: String,
         /// Короткий текст для списка.
         preview: String,
+        /// Связь события с другим событием.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        relation: Option<TimelineRelationView>,
+        /// Сводки реакций на событие.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyReactionCountList)]
+        reactions: Option<Vec<ReactionCountView>>,
         /// Содержимое стикера.
         content: JsonObject,
     },
@@ -359,6 +518,13 @@ pub enum TimelineItem {
         event_type: String,
         /// Короткий текст для списка.
         preview: String,
+        /// Связь события с другим событием.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        relation: Option<TimelineRelationView>,
+        /// Сводки реакций на событие.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyReactionCountList)]
+        reactions: Option<Vec<ReactionCountView>>,
         /// Ключ состояния.
         state_key: String,
         /// Содержимое события.
@@ -382,6 +548,13 @@ pub enum TimelineItem {
         event_type: String,
         /// Короткий текст для списка.
         preview: String,
+        /// Связь события с другим событием.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        relation: Option<TimelineRelationView>,
+        /// Сводки реакций на событие.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyReactionCountList)]
+        reactions: Option<Vec<ReactionCountView>>,
         /// Содержимое события.
         content: JsonObject,
         /// Причина ошибки расшифровки.
@@ -406,6 +579,13 @@ pub enum TimelineItem {
         event_type: String,
         /// Короткий текст для списка.
         preview: String,
+        /// Связь события с другим событием.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        relation: Option<TimelineRelationView>,
+        /// Сводки реакций на событие.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyReactionCountList)]
+        reactions: Option<Vec<ReactionCountView>>,
         /// Причина удаления.
         #[serde(skip_serializing_if = "Option::is_none")]
         redaction_reason: Option<String>,
@@ -428,6 +608,13 @@ pub enum TimelineItem {
         event_type: String,
         /// Короткий текст для списка.
         preview: String,
+        /// Связь события с другим событием.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        relation: Option<TimelineRelationView>,
+        /// Сводки реакций на событие.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[specta(type = ReadonlyReactionCountList)]
+        reactions: Option<Vec<ReactionCountView>>,
         /// Содержимое события.
         content: JsonObject,
     },

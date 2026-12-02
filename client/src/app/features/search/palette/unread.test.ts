@@ -61,7 +61,7 @@ const makeTimeline = (
   if (startIndex === undefined && readIndex >= 0) startIndex = readIndex + 1;
   return {
     roomId: resolvedRoomId,
-    items,
+    items: [...items],
     hasBackwardHistory: false,
     ...(readUpTo ? { readUpTo } : {}),
     ...(startIndex !== undefined ? { unreadStartIndex: startIndex } : {}),

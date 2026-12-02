@@ -120,6 +120,41 @@ export type Membership =
 /**  Пользователь запросил вход. */
 "knock";
 
+/**  Вид вложения сообщения. */
+export type MessageAttachmentKind = 
+/**  Изображение. */
+"image" | 
+/**  Видео. */
+"video" | 
+/**  Аудио. */
+"audio" | 
+/**  Файл. */
+"file" | 
+/**  Местоположение. */
+"location";
+
+/**  Вложение сообщения. */
+export type MessageAttachmentView = {
+	/**  Вид вложения. */
+	kind: MessageAttachmentKind,
+	/**  Ссылка Matrix на содержимое. */
+	mxcUrl?: string,
+	/**  Имя файла. */
+	filename?: string,
+	/**  MIME-тип. */
+	mimetype?: string,
+	/**  Размер в байтах. */
+	size?: number,
+	/**  Ширина. */
+	width?: number,
+	/**  Высота. */
+	height?: number,
+	/**  Длительность. */
+	duration?: number,
+	/**  Географическая ссылка. */
+	geoUri?: string,
+};
+
 /**  Содержимое сообщения. */
 export type MessageContentView = {
 	/**  Тип сообщения. */
@@ -130,6 +165,8 @@ export type MessageContentView = {
 	formattedBody?: string,
 	/**  Формат текста. */
 	format?: string,
+	/**  Вложение сообщения. */
+	attachment?: MessageAttachmentView,
 	/**  Исходное содержимое события. */
 	raw: { [key in string]: JsonValue },
 };
@@ -142,6 +179,32 @@ export type NotificationMode =
 "mentions" | 
 /**  Режим без уведомлений. */
 "mute";
+
+/**  Сводка реакций по ключу. */
+export type ReactionCountView = {
+	/**  Ключ реакции. */
+	key: string,
+	/**  Число отправителей. */
+	count: number,
+	/**  Отправители реакции. */
+	senders: readonly string[],
+	/**  Короткий код реакции. */
+	shortcode?: string,
+	/**  События реакции. */
+	events: readonly ReactionEventView[],
+};
+
+/**  Отдельная реакция на событие. */
+export type ReactionEventView = {
+	/**  Идентификатор события реакции. */
+	eventId: string,
+	/**  Отправитель реакции. */
+	sender: string,
+	/**  Ключ реакции. */
+	key: string,
+	/**  Короткий код реакции. */
+	shortcode?: string,
+};
 
 /**  Краткая карточка комнаты в списке. */
 export type RoomSummaryView = {
@@ -277,6 +340,10 @@ timestamp: number;
 eventType: string; 
 /**  Короткий текст для списка. */
 preview: string; 
+/**  Связь события с другим событием. */
+relation?: TimelineRelationView; 
+/**  Сводки реакций на событие. */
+reactions?: readonly ReactionCountView[]; 
 /**  Содержимое сообщения. */
 content: MessageContentView; 
 /**  Статус отправки. */
@@ -288,7 +355,11 @@ edited?: boolean;
 /**  Идентификатор события изменения. */
 editEventId?: string; 
 /**  Идентификатор события, на которое отвечают. */
-replyTo?: string } | 
+replyTo?: string; 
+/**  Идентификаторы пользователей с отметкой о прочтении. */
+readBy?: readonly string[]; 
+/**  Идентификатор корневого события ветки. */
+threadRoot?: string } | 
 /**  Стикер. */
 { kind: "sticker"; 
 /**  Идентификатор события. */
@@ -303,6 +374,10 @@ timestamp: number;
 eventType: string; 
 /**  Короткий текст для списка. */
 preview: string; 
+/**  Связь события с другим событием. */
+relation?: TimelineRelationView; 
+/**  Сводки реакций на событие. */
+reactions?: readonly ReactionCountView[]; 
 /**  Содержимое стикера. */
 content: { [key in string]: JsonValue } } | 
 /**  Событие состояния. */
@@ -319,6 +394,10 @@ timestamp: number;
 eventType: string; 
 /**  Короткий текст для списка. */
 preview: string; 
+/**  Связь события с другим событием. */
+relation?: TimelineRelationView; 
+/**  Сводки реакций на событие. */
+reactions?: readonly ReactionCountView[]; 
 /**  Ключ состояния. */
 stateKey: string; 
 /**  Содержимое события. */
@@ -339,6 +418,10 @@ timestamp: number;
 eventType: string; 
 /**  Короткий текст для списка. */
 preview: string; 
+/**  Связь события с другим событием. */
+relation?: TimelineRelationView; 
+/**  Сводки реакций на событие. */
+reactions?: readonly ReactionCountView[]; 
 /**  Содержимое события. */
 content: { [key in string]: JsonValue }; 
 /**  Причина ошибки расшифровки. */
@@ -359,6 +442,10 @@ timestamp: number;
 eventType: string; 
 /**  Короткий текст для списка. */
 preview: string; 
+/**  Связь события с другим событием. */
+relation?: TimelineRelationView; 
+/**  Сводки реакций на событие. */
+reactions?: readonly ReactionCountView[]; 
 /**  Причина удаления. */
 redactionReason?: string; 
 /**  Идентификатор события удаления. */
@@ -377,8 +464,24 @@ timestamp: number;
 eventType: string; 
 /**  Короткий текст для списка. */
 preview: string; 
+/**  Связь события с другим событием. */
+relation?: TimelineRelationView; 
+/**  Сводки реакций на событие. */
+reactions?: readonly ReactionCountView[]; 
 /**  Содержимое события. */
 content: { [key in string]: JsonValue } };
+
+/**  Связь события с другим событием. */
+export type TimelineRelationView = {
+	/**  Тип связи. */
+	relType: string,
+	/**  Идентификатор события из связи. */
+	eventId?: string,
+	/**  Ключ связи. */
+	key?: string,
+	/**  Идентификатор события ответа. */
+	inReplyTo?: string,
+};
 
 /**  Таймлайн комнаты. */
 export type TimelineView = {

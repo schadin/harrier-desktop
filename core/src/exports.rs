@@ -12,8 +12,9 @@ use specta_typescript::Typescript;
 use crate::error::CoreError;
 use crate::json::JsonValue;
 use crate::views::{
-    LoginResponseView, RoomSummaryView, RoomView, ServerDiscoveryView, SessionView, SyncView,
-    TimelineItem, TimelineView,
+    LoginResponseView, MessageAttachmentKind, MessageAttachmentView, MessageContentView,
+    ReactionCountView, ReactionEventView, RoomSummaryView, RoomView, ServerDiscoveryView,
+    SessionView, SyncView, TimelineItem, TimelineRelationView, TimelineView,
 };
 
 /// Заголовок generated-файла. Текст постоянный, чтобы генерация была детерминированной.
@@ -117,6 +118,12 @@ pub fn generate_typescript() -> Result<String, String> {
         .register::<RoomView>()
         .register::<TimelineView>()
         .register::<TimelineItem>()
+        .register::<TimelineRelationView>()
+        .register::<MessageAttachmentKind>()
+        .register::<MessageAttachmentView>()
+        .register::<MessageContentView>()
+        .register::<ReactionCountView>()
+        .register::<ReactionEventView>()
         .register::<CoreError>();
 
     let exporter: Typescript = specta_typescript::Exporter::from(Typescript::default())
