@@ -54,11 +54,7 @@ pub fn migrate_settings() {
         return;
     }
 
-    let old_exists = old_config.exists()
-        || old_data
-            .as_ref()
-            .map(|d| d.exists())
-            .unwrap_or(false);
+    let old_exists = old_config.exists() || old_data.as_ref().map(|d| d.exists()).unwrap_or(false);
 
     if !old_exists {
         if let Err(e) = fs::create_dir_all(&new_config) {

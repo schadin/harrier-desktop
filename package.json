@@ -9,6 +9,8 @@
   "scripts": {
     "tauri": "node scripts/tauri.mjs",
     "bump": "node scripts/update-version.mjs",
+    "generate:core-types": "node scripts/generate-core-types.mjs",
+    "check:core-types": "node scripts/check-core-types.mjs",
     "install-bin": "test -f src-tauri/target/release/harrier || npm run tauri build -- --no-bundle && sudo install -m 755 src-tauri/target/release/harrier /usr/bin/harrier"
   },
   "keywords": [],

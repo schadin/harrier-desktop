@@ -9,9 +9,12 @@ mod paths;
 mod settings;
 mod tray;
 
-use tauri::{webview::{NewWindowResponse, WebviewWindowBuilder}, WebviewUrl};
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
+use tauri::{
+    webview::{NewWindowResponse, WebviewWindowBuilder},
+    WebviewUrl,
+};
 use tauri_plugin_opener::OpenerExt;
 
 pub fn run() {
@@ -101,7 +104,10 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             if is_niri {
-                window_builder = window_builder.decorations(false).shadow(false).visible(false);
+                window_builder = window_builder
+                    .decorations(false)
+                    .shadow(false)
+                    .visible(false);
             }
 
             #[allow(unused_variables)]
