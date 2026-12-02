@@ -184,15 +184,12 @@ const checkImports = (file, source) => {
   });
 };
 
-const authFactoryAllowlist = new Set([
-  'src/app/components/AuthFlowsLoader.tsx',
-  'src/app/hooks/usePasswordEmail.ts',
-  'src/app/hooks/useRegisterEmail.ts',
-  'src/app/pages/auth/SSOLogin.tsx',
-  'src/app/pages/auth/login/loginUtil.ts',
-  'src/app/pages/auth/register/registerUtil.ts',
-  'src/app/pages/auth/reset-password/resetPasswordUtil.ts',
-  'src/app/pages/client/AutoDiscovery.tsx',
+const runtimePrefix = 'src/client/runtime/';
+const runtimeAdapterImports = new Set([
+  'createAuthOperations',
+  'createMatrixJsCoreFromSession',
+  'MatrixJsSession',
+  'MatrixJsCoreOptions',
 ]);
 
 const checkCoreMatrixJsImportsInSrc = (file, source) => {
@@ -232,13 +229,8 @@ const checkCoreMatrixJsImportsInSrc = (file, source) => {
 
     clause.namedBindings.elements.forEach((element) => {
       const imported = (element.propertyName ?? element.name).text;
-      const ok =
-        (imported === 'createMatrixJsCoreFromSession' ||
-          imported === 'MatrixJsSession' ||
-          imported === 'MatrixJsCoreOptions') &&
-        fileRel === 'src/client/initMatrix.ts';
-      const okAuth = imported === 'createAuthOperations' && authFactoryAllowlist.has(fileRel);
-      if (!ok && !okAuth) {
+      const ok = runtimeAdapterImports.has(imported) && fileRel.startsWith(runtimePrefix);
+      if (!ok) {
         errors.push(
           `${fileRel}: запрещённый import ${imported} из @harrier/core-matrix-js (строка ${line})`
         );

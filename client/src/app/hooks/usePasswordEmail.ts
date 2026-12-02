@@ -1,10 +1,8 @@
 import type { CoreError } from '@harrier/core';
-import { createAuthOperations } from '@harrier/core-matrix-js';
 import { useCallback, useRef } from 'react';
+import { runtime } from '../../client/runtime/app';
 import { AsyncState, useAsyncCallback } from './useAsyncCallback';
 import { RequestEmailTokenCallback, RequestEmailTokenResponse } from './types';
-
-const authOperations = createAuthOperations();
 
 export const usePasswordEmail = (
   baseUrl: string
@@ -14,7 +12,7 @@ export const usePasswordEmail = (
     async (email, clientSecret, nextLink) => {
       const sendAttempt = sendAttemptRef.current;
       sendAttemptRef.current += 1;
-      const result = await authOperations.requestEmailToken(
+      const result = await runtime.auth.requestEmailToken(
         baseUrl,
         email,
         clientSecret,

@@ -1,7 +1,7 @@
 import type { JsonObject, RegisterResponseView } from '@harrier/core';
-import { createAuthOperations } from '@harrier/core-matrix-js';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { runtime } from '../../../../client/runtime/app';
 import { LoginPathSearchParams } from '../../paths';
 import {
   deleteAfterLoginRedirectPath,
@@ -29,13 +29,11 @@ export type CustomRegisterResponse = {
 };
 export type RegisterResult = [JsonObject, undefined] | [undefined, CustomRegisterResponse];
 
-const authOperations = createAuthOperations();
-
 export const register = async (
   baseUrl: string,
   requestData: { type?: string; [key: string]: unknown }
 ): Promise<RegisterResult> => {
-  const result = await authOperations.register(baseUrl, requestData);
+  const result = await runtime.auth.register(baseUrl, requestData);
   if (!result.ok) throw result.error;
   if (result.value.auth) return [result.value.auth, undefined];
   if (!result.value.response) throw new Error('Missing registration response');
