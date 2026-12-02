@@ -16,7 +16,8 @@ import {
   IconButton,
   Menu,
 } from 'folds';
-import { MatrixError } from 'matrix-js-sdk';
+
+import type { CoreError } from '@harrier/core';
 import { SequenceCard } from '../../../components/sequence-card';
 import {
   ImagePack,
@@ -25,13 +26,15 @@ import {
   packAddressEqual,
   PackContent,
 } from '../../../plugins/custom-emoji';
-import { useRoom } from '../../../hooks/useRoom';
+import { useRoomId } from '../../../hooks/useRoom';
 import { useRoomImagePacks } from '../../../hooks/useImagePacks';
 import { LineClamp2 } from '../../../styles/Text.css';
 import { SettingTile } from '../../../components/setting-tile';
 import { SequenceCardStyle } from '../styles.css';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
-import { mxcUrlToHttp } from '../../../utils/matrix';
+import { getSafeSessionUserId, useCoreSession } from '../../../hooks/useCoreSession';
+import { useCore } from '../../../hooks/useCore';
+import { sendRoomState } from '../../../hooks/useCoreRoomState';
+import { resolveMediaUrl, toMediaRef } from '../../../utils/coreMedia';
 import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
 import { usePowerLevels } from '../../../hooks/usePowerLevels';
 import { StateEvent } from '../../../../types/matrix/room';
@@ -46,10 +49,10 @@ type CreatePackTileProps = {
   roomId: string;
 };
 function CreatePackTile({ packs, roomId }: CreatePackTileProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const alive = useAlive();
 
-  const [addState, addPack] = useAsyncCallback<void, MatrixError, [string, string]>(
+  const [addState, addPack] = useAsyncCallback<void, CoreError, [string, string]>(
     useCallback(
       async (stateKey, name) => {
         const content: PackContent = {
@@ -57,9 +60,9 @@ function CreatePackTile({ packs, roomId }: CreatePackTileProps) {
             display_name: name,
           },
         };
-        await mx.sendStateEvent(roomId, StateEvent.PoniesRoomEmotes as any, content, stateKey);
+        await sendRoomState(core, roomId, StateEvent.PoniesRoomEmotes, content, stateKey);
       },
-      [mx, roomId]
+      [core, roomId]
     )
   );
 
@@ -142,18 +145,22 @@ type RoomPacksProps = {
   onViewPack: (imagePack: ImagePack) => void;
 };
 export function RoomPacks({ onViewPack }: RoomPacksProps) {
-  const mx = useMatrixClient();
+  const session = useCoreSession();
+  const core = useCore();
   const useAuthentication = useMediaAuthentication();
-  const room = useRoom();
+  const roomId = useRoomId();
   const alive = useAlive();
 
-  const powerLevels = usePowerLevels(room);
-  const creators = useRoomCreators(room);
+  const powerLevels = usePowerLevels({ roomId });
+  const creators = useRoomCreators({ roomId });
 
   const permissions = useRoomPermissions(creators, powerLevels);
-  const canEdit = permissions.stateEvent(StateEvent.PoniesRoomEmotes, mx.getSafeUserId());
+  const canEdit = permissions.stateEvent(
+    StateEvent.PoniesRoomEmotes,
+    getSafeSessionUserId(session)
+  );
 
-  const unfilteredPacks = useRoomImagePacks(room);
+  const unfilteredPacks = useRoomImagePacks({ roomId });
   const packs = useMemo(() => unfilteredPacks.filter((pack) => !pack.deleted), [unfilteredPacks]);
 
   const [removedPacks, setRemovedPacks] = useState<PackAddress[]>([]);
@@ -164,9 +171,9 @@ export function RoomPacks({ onViewPack }: RoomPacksProps) {
       for (let i = 0; i < removedPacks.length; i += 1) {
         const addr = removedPacks[i];
         // eslint-disable-next-line no-await-in-loop
-        await mx.sendStateEvent(room.roomId, StateEvent.PoniesRoomEmotes as any, {}, addr.stateKey);
+        await sendRoomState(core, roomId, StateEvent.PoniesRoomEmotes, {}, addr.stateKey);
       }
-    }, [mx, room, removedPacks])
+    }, [core, roomId, removedPacks])
   );
   const applyingChanges = applyState.status === AsyncStatus.Loading;
 
@@ -190,7 +197,9 @@ export function RoomPacks({ onViewPack }: RoomPacksProps) {
 
   const renderPack = (pack: ImagePack) => {
     const avatarMxc = pack.getAvatarUrl(ImageUsage.Emoticon);
-    const avatarUrl = avatarMxc ? mxcUrlToHttp(mx, avatarMxc, useAuthentication) : undefined;
+    const avatarUrl = avatarMxc
+      ? resolveMediaUrl(core, toMediaRef(avatarMxc), { useAuthentication })
+      : undefined;
     const { address } = pack;
     if (!address) return null;
     const removed = !!removedPacks.find((addr) => packAddressEqual(addr, address));
@@ -268,7 +277,7 @@ export function RoomPacks({ onViewPack }: RoomPacksProps) {
     <>
       <Box direction="Column" gap="100">
         <Text size="L400">Packs</Text>
-        {canEdit && <CreatePackTile roomId={room.roomId} packs={packs} />}
+        {canEdit && <CreatePackTile roomId={roomId} packs={packs} />}
         {packs.map(renderPack)}
         {packs.length === 0 && (
           <SequenceCard

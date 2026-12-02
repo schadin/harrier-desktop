@@ -16,16 +16,15 @@ import {
   Icons,
 } from 'folds';
 import FocusTrap from 'focus-trap-react';
-import { MatrixError, Method } from 'matrix-js-sdk';
-import { RoomTombstoneEventContent } from 'matrix-js-sdk/lib/types';
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../../room-settings/styles.css';
 import { SettingTile } from '../../../components/setting-tile';
-import { useRoom } from '../../../hooks/useRoom';
+import { useRequiredCoreRoomFromContext } from '../../../hooks/useRoom';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import { IRoomCreateContent, StateEvent } from '../../../../types/matrix/room';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
-import { useStateEvent } from '../../../hooks/useStateEvent';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { useCore } from '../../../hooks/useCore';
+import { useCoreRoomState } from '../../../hooks/useCoreRoomState';
 import { useRoomNavigate } from '../../../hooks/useRoomNavigate';
 import { useCapabilities } from '../../../hooks/useCapabilities';
 import { stopPropagation } from '../../../utils/keyboard';
@@ -40,9 +39,14 @@ import { creatorsSupported } from '../../../utils/matrix';
 import { useRoomCreators } from '../../../hooks/useRoomCreators';
 import { BreakWord } from '../../../styles/Text.css';
 
+type RoomTombstoneEventContent = {
+  body: string;
+  replacement_room: string;
+};
+
 function RoomUpgradeDialog({ requestClose }: { requestClose: () => void }) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const core = useCore();
+  const room = useRequiredCoreRoomFromContext();
   const alive = useAlive();
   const creators = useRoomCreators(room);
 
@@ -61,12 +65,13 @@ function RoomUpgradeDialog({ requestClose }: { requestClose: () => void }) {
   const [upgradeState, upgrade] = useAsyncCallback(
     useCallback(
       async (version: string, newAdditionalCreators?: string[]) => {
-        await mx.http.authedRequest(Method.Post, `/rooms/${room.roomId}/upgrade`, undefined, {
-          new_version: version,
-          additional_creators: newAdditionalCreators,
+        const result = await core.rooms.upgrade(room.roomId, {
+          newVersion: version,
+          additionalCreators: newAdditionalCreators,
         });
+        if (!result.ok) throw result.error;
       },
-      [mx, room]
+      [core, room]
     )
   );
 
@@ -103,7 +108,7 @@ function RoomUpgradeDialog({ requestClose }: { requestClose: () => void }) {
               size="500"
             >
               <Box grow="Yes">
-                <Text size="H4">{room.isSpaceRoom() ? 'Space Upgrade' : 'Room Upgrade'}</Text>
+                <Text size="H4">{room.isSpace ? 'Space Upgrade' : 'Room Upgrade'}</Text>
               </Box>
               <IconButton size="300" onClick={requestClose} radii="300">
                 <Icon src={Icons.Cross} />
@@ -139,7 +144,7 @@ function RoomUpgradeDialog({ requestClose }: { requestClose: () => void }) {
               </Box>
               {upgradeState.status === AsyncStatus.Error && (
                 <Text className={BreakWord} style={{ color: color.Critical.Main }} size="T200">
-                  {(upgradeState.error as MatrixError).message}
+                  {(upgradeState.error as Error).message}
                 </Text>
               )}
               <Button
@@ -148,7 +153,7 @@ function RoomUpgradeDialog({ requestClose }: { requestClose: () => void }) {
                 disabled={upgrading}
                 before={upgrading && <Spinner size="200" variant="Secondary" fill="Solid" />}
               >
-                <Text size="B400">{room.isSpaceRoom() ? 'Upgrade Space' : 'Upgrade Room'}</Text>
+                <Text size="B400">{room.isSpace ? 'Upgrade Space' : 'Upgrade Room'}</Text>
               </Button>
             </Box>
           </Dialog>
@@ -163,28 +168,25 @@ type RoomUpgradeProps = {
   requestClose: () => void;
 };
 export function RoomUpgrade({ permissions, requestClose }: RoomUpgradeProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const session = useCoreSession();
+  const room = useRequiredCoreRoomFromContext();
   const { navigateRoom, navigateSpace } = useRoomNavigate();
-  const createContent = useStateEvent(
-    room,
-    StateEvent.RoomCreate
-  )?.getContent<IRoomCreateContent>();
+  const createContent = useCoreRoomState<IRoomCreateContent>(room, StateEvent.RoomCreate);
   const roomVersion = createContent?.room_version ?? '1';
   const predecessorRoomId = createContent?.predecessor?.room_id;
 
-  const tombstoneContent = useStateEvent(
+  const tombstoneContent = useCoreRoomState<RoomTombstoneEventContent>(
     room,
     StateEvent.RoomTombstone
-  )?.getContent<RoomTombstoneEventContent>();
+  );
   const replacementRoom = tombstoneContent?.replacement_room;
 
-  const canUpgrade = permissions.stateEvent(StateEvent.RoomTombstone, mx.getSafeUserId());
+  const canUpgrade = permissions.stateEvent(StateEvent.RoomTombstone, session?.userId ?? '');
 
   const handleOpenRoom = () => {
     if (replacementRoom) {
       requestClose();
-      if (room.isSpaceRoom()) {
+      if (room.isSpace) {
         navigateSpace(replacementRoom);
       } else {
         navigateRoom(replacementRoom);
@@ -195,7 +197,7 @@ export function RoomUpgrade({ permissions, requestClose }: RoomUpgradeProps) {
   const handleOpenOldRoom = () => {
     if (predecessorRoomId) {
       requestClose();
-      if (room.isSpaceRoom()) {
+      if (room.isSpace) {
         navigateSpace(predecessorRoomId);
       } else {
         navigateRoom(predecessorRoomId, createContent.predecessor?.event_id);
@@ -213,11 +215,10 @@ export function RoomUpgrade({ permissions, requestClose }: RoomUpgradeProps) {
       gap="400"
     >
       <SettingTile
-        title={room.isSpaceRoom() ? 'Upgrade Space' : 'Upgrade Room'}
+        title={room.isSpace ? 'Upgrade Space' : 'Upgrade Room'}
         description={
           replacementRoom
-            ? tombstoneContent.body ||
-              `This ${room.isSpaceRoom() ? 'space' : 'room'} has been replaced!`
+            ? tombstoneContent.body || `This ${room.isSpace ? 'space' : 'room'} has been replaced!`
             : `Current version: ${roomVersion}.`
         }
         after={
@@ -231,7 +232,7 @@ export function RoomUpgrade({ permissions, requestClose }: RoomUpgradeProps) {
                 radii="300"
                 onClick={handleOpenOldRoom}
               >
-                <Text size="B300">{room.isSpaceRoom() ? 'Old Space' : 'Old Room'}</Text>
+                <Text size="B300">{room.isSpace ? 'Old Space' : 'Old Room'}</Text>
               </Button>
             )}
             {replacementRoom ? (
@@ -242,7 +243,7 @@ export function RoomUpgrade({ permissions, requestClose }: RoomUpgradeProps) {
                 radii="300"
                 onClick={handleOpenRoom}
               >
-                <Text size="B300">{room.isSpaceRoom() ? 'Open New Space' : 'Open New Room'}</Text>
+                <Text size="B300">{room.isSpace ? 'Open New Space' : 'Open New Room'}</Text>
               </Button>
             ) : (
               <Button

@@ -16,7 +16,8 @@ import {
   toRem,
 } from 'folds';
 import { HierarchyItem } from '../../hooks/useSpaceHierarchy';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCore } from '../../hooks/useCore';
+import { sendRoomState } from '../../hooks/useCoreRoomState';
 import { MSpaceChildContent, StateEvent } from '../../../types/matrix/room';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { UseStateProvider } from '../../components/UseStateProvider';
@@ -24,7 +25,7 @@ import { LeaveSpacePrompt } from '../../components/leave-space-prompt';
 import { LeaveRoomPrompt } from '../../components/leave-room-prompt';
 import { stopPropagation } from '../../utils/keyboard';
 import { useOpenRoomSettings } from '../../state/hooks/roomSettings';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useSpaceId } from '../../hooks/useSpace';
 import { useOpenSpaceSettings } from '../../state/hooks/spaceSettings';
 import { IPowerLevels } from '../../hooks/usePowerLevels';
 import { getRoomCreatorsForRoomId } from '../../hooks/useRoomCreators';
@@ -42,14 +43,14 @@ function SuggestMenuItem({
   item: HierarchyItemWithParent;
   requestClose: () => void;
 }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const { roomId, parentId, content } = item;
 
   const [toggleState, handleToggleSuggested] = useAsyncCallback(
     useCallback(() => {
       const newContent: MSpaceChildContent = { ...content, suggested: !content.suggested };
-      return mx.sendStateEvent(parentId, StateEvent.SpaceChild as any, newContent, roomId);
-    }, [mx, parentId, roomId, content])
+      return sendRoomState(core, parentId, StateEvent.SpaceChild, newContent, roomId);
+    }, [core, parentId, roomId, content])
   );
 
   useEffect(() => {
@@ -80,13 +81,13 @@ function RemoveMenuItem({
   item: HierarchyItemWithParent;
   requestClose: () => void;
 }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const { roomId, parentId } = item;
 
   const [removeState, handleRemove] = useAsyncCallback(
     useCallback(
-      () => mx.sendStateEvent(parentId, StateEvent.SpaceChild as any, {}, roomId),
-      [mx, parentId, roomId]
+      () => sendRoomState(core, parentId, StateEvent.SpaceChild, {}, roomId),
+      [core, parentId, roomId]
     )
   );
 
@@ -126,8 +127,8 @@ function InviteMenuItem({
   requestClose: () => void;
   disabled?: boolean;
 }) {
-  const mx = useMatrixClient();
-  const room = mx.getRoom(item.roomId);
+  const core = useCore();
+  const room = core.rooms.room(item.roomId).getSnapshot().value;
   const [invitePrompt, setInvitePrompt] = useState(false);
 
   const handleInvite = () => {
@@ -151,7 +152,7 @@ function InviteMenuItem({
       </MenuItem>
       {invitePrompt && room && (
         <InviteUserPrompt
-          room={room}
+          roomId={room.roomId}
           requestClose={() => {
             setInvitePrompt(false);
             requestClose();
@@ -173,13 +174,13 @@ function SettingsMenuItem({
 }) {
   const openRoomSettings = useOpenRoomSettings();
   const openSpaceSettings = useOpenSpaceSettings();
-  const space = useSpaceOptionally();
+  const spaceId = useSpaceId();
 
   const handleSettings = () => {
     if ('space' in item) {
       openSpaceSettings(item.roomId, item.parentId);
     } else {
-      openRoomSettings(item.roomId, space?.roomId);
+      openRoomSettings(item.roomId, spaceId ?? undefined);
     }
     requestClose();
   };
@@ -211,15 +212,16 @@ export function HierarchyItemMenu({
   pinned,
   onTogglePin,
 }: HierarchyItemMenuProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const userId = core.auth.session.getSnapshot().value?.userId ?? '';
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
 
   const canInvite = (): boolean => {
     if (!powerLevels) return false;
-    const creators = getRoomCreatorsForRoomId(mx, item.roomId);
+    const creators = getRoomCreatorsForRoomId(core, item.roomId);
     const permissions = getRoomPermissionsAPI(creators, powerLevels);
 
-    return permissions.action('invite', mx.getSafeUserId());
+    return permissions.action('invite', userId);
   };
 
   const handleOpenMenu: MouseEventHandler<HTMLButtonElement> = (evt) => {

@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Box, Text, config } from 'folds';
-import { EventType } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
 import { isKeyHotkey } from 'is-hotkey';
 import { useAtomValue } from 'jotai';
-import { useStateEvent } from '../../hooks/useStateEvent';
-import { StateEvent } from '../../../types/matrix/room';
+import { useCoreRoomState } from '../../hooks/useCoreRoomState';
+import { MessageEvent, StateEvent } from '../../../types/matrix/room';
 import { usePowerLevelsContext } from '../../hooks/usePowerLevels';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCoreSession } from '../../hooks/useCoreSession';
 import { useEditor } from '../../components/editor';
 import { RoomInputPlaceholder } from './RoomInputPlaceholder';
 import { RoomTimeline } from './RoomTimeline';
@@ -22,7 +21,7 @@ import { settingsAtom } from '../../state/settings';
 import { useSetting } from '../../state/hooks/settings';
 import { useRoomPermissions } from '../../hooks/useRoomPermissions';
 import { useRoomCreators } from '../../hooks/useRoomCreators';
-import { useRoom, useIsDirectRoom } from '../../hooks/useRoom';
+import { useIsDirectRoom, useRequiredCoreRoomFromContext, useRoomId } from '../../hooks/useRoom';
 import { messageInputFocusAtom } from '../../state/messageInputFocus';
 import { searchModalAtom } from '../../state/searchModal';
 
@@ -79,18 +78,21 @@ export function RoomView({ eventId }: { eventId?: string }) {
   const direct = useIsDirectRoom();
   const showFollowing = (direct ? directReadReceipts : roomReadReceipts) === 'status';
 
-  const room = useRoom();
-  const { roomId } = room;
+  const roomId = useRoomId();
+  useRequiredCoreRoomFromContext();
   const editor = useEditor();
 
-  const mx = useMatrixClient();
+  const session = useCoreSession();
 
-  const tombstoneEvent = useStateEvent(room, StateEvent.RoomTombstone);
+  const tombstoneContent = useCoreRoomState<{ body?: string; replacement_room?: string }>(
+    { roomId },
+    StateEvent.RoomTombstone
+  );
   const powerLevels = usePowerLevelsContext();
-  const creators = useRoomCreators(room);
+  const creators = useRoomCreators({ roomId });
 
   const permissions = useRoomPermissions(creators, powerLevels);
-  const canMessage = permissions.event(EventType.RoomMessage, mx.getSafeUserId());
+  const canMessage = permissions.event(MessageEvent.RoomMessage, session?.userId ?? '');
 
   const paletteOpened = useAtomValue(searchModalAtom);
   const messageInputFocusToken = useAtomValue(messageInputFocusAtom);
@@ -139,26 +141,25 @@ export function RoomView({ eventId }: { eventId?: string }) {
       <Box grow="Yes" direction="Column">
         <RoomTimeline
           key={roomId}
-          room={room}
+          roomId={roomId}
           eventId={eventId}
           roomInputRef={roomInputRef}
           editor={editor}
         />
-        <RoomViewTyping room={room} />
+        <RoomViewTyping roomId={roomId} />
       </Box>
       <Box shrink="No" direction="Column">
         <div style={{ padding: `0 ${config.space.S400}` }}>
-          {tombstoneEvent ? (
+          {tombstoneContent ? (
             <RoomTombstone
               roomId={roomId}
-              body={tombstoneEvent.getContent().body}
-              replacementRoomId={tombstoneEvent.getContent().replacement_room}
+              body={tombstoneContent.body}
+              replacementRoomId={tombstoneContent.replacement_room ?? ''}
             />
           ) : (
             <>
               {canMessage && (
                 <RoomInput
-                  room={room}
                   editor={editor}
                   roomId={roomId}
                   fileDropContainerRef={roomViewRef}
@@ -180,7 +181,7 @@ export function RoomView({ eventId }: { eventId?: string }) {
         {hideActivity || !showFollowing ? (
           <RoomViewFollowingPlaceholder />
         ) : (
-          <RoomViewFollowing room={room} />
+          <RoomViewFollowing roomId={roomId} />
         )}
       </Box>
     </Page>

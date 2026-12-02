@@ -31,9 +31,10 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import FocusTrap from 'focus-trap-react';
 import { useAtomValue } from 'jotai';
 import { useQuery } from '@tanstack/react-query';
-import { MatrixClient, Method, RoomType } from 'matrix-js-sdk';
+import { RoomType } from '../../../../types/matrix/room';
 import { Page, PageContent, PageContentCenter, PageHeader } from '../../../components/page';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCore } from '../../../hooks/useCore';
+import { getSessionUserId, useCoreSession } from '../../../hooks/useCoreSession';
 import { RoomTopicViewer } from '../../../components/room-topic-viewer';
 import { RoomCard, RoomCardBase, RoomCardGrid } from '../../../components/room-card';
 import { ExploreServerPathSearchParams } from '../../paths';
@@ -146,19 +147,23 @@ function Search({ active, loading, searchInputRef, onSearch, onReset }: SearchPr
 }
 
 const DEFAULT_INSTANCE_NAME = 'Matrix';
-function ThirdPartyProtocolsSelector({
+export function ThirdPartyProtocolsSelector({
   instanceId,
   onChange,
 }: {
   instanceId?: string;
   onChange: (instanceId?: string) => void;
 }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
 
   const { data } = useQuery({
     queryKey: ['thirdparty', 'protocols'],
-    queryFn: () => mx.getThirdpartyProtocols(),
+    queryFn: async () => {
+      const result = await core.rooms.thirdPartyProtocols();
+      if (!result.ok) throw result.error;
+      return result.value;
+    },
   });
 
   const handleInstanceSelect: MouseEventHandler<HTMLButtonElement> = (evt): void => {
@@ -171,9 +176,9 @@ function ThirdPartyProtocolsSelector({
     setMenuAnchor(evt.currentTarget.getBoundingClientRect());
   };
 
-  const instances = data && Object.keys(data).flatMap((protocol) => data[protocol].instances);
-  if (!instances || instances.length === 0) return null;
-  const selectedInstance = instances.find((instance) => instanceId === instance.instance_id);
+  const instances = data?.flatMap((protocol) => protocol.instances) ?? [];
+  if (instances.length === 0) return null;
+  const selectedInstance = instances.find((instance) => instanceId === instance.instanceId);
 
   return (
     <PopOut
@@ -213,15 +218,15 @@ function ThirdPartyProtocolsSelector({
                 {instances.map((instance) => (
                   <MenuItem
                     size="300"
-                    key={instance.instance_id}
-                    data-instance-id={instance.instance_id}
-                    aria-pressed={instanceId === instance.instance_id}
+                    key={instance.instanceId}
+                    data-instance-id={instance.instanceId}
+                    aria-pressed={instanceId === instance.instanceId}
                     variant="Surface"
                     radii="300"
                     onClick={handleInstanceSelect}
                   >
                     <Text size="T200" truncate>
-                      {instance.desc}
+                      {instance.description}
                     </Text>
                   </MenuItem>
                 ))}
@@ -240,7 +245,7 @@ function ThirdPartyProtocolsSelector({
         after={<Icon size="100" src={Icons.ChevronBottom} />}
       >
         <Text size="T200" truncate>
-          {selectedInstance?.desc ?? DEFAULT_INSTANCE_NAME}
+          {selectedInstance?.description ?? DEFAULT_INSTANCE_NAME}
         </Text>
       </Chip>
     </PopOut>
@@ -342,8 +347,9 @@ function LimitButton({ limit, onLimitChange }: LimitButtonProps) {
 
 export function PublicRooms() {
   const { server } = useParams();
-  const mx = useMatrixClient();
-  const userId = mx.getUserId();
+  const core = useCore();
+  const session = useCoreSession();
+  const userId = getSessionUserId(session);
   const userServer = userId && getMxIdServer(userId);
   const allRooms = useAtomValue(allRoomsAtom);
   const { navigateSpace, navigateRoom } = useRoomNavigate();
@@ -368,7 +374,7 @@ export function PublicRooms() {
     if (scroll) scroll.scrollTop = 0;
   }, []);
 
-  const fetchPublicRooms = useCallback(() => {
+  const fetchPublicRooms = useCallback(async () => {
     const limit =
       typeof serverSearchParams.limit === 'string'
         ? parseInt(serverSearchParams.limit, 10)
@@ -376,23 +382,17 @@ export function PublicRooms() {
     const roomType: string | null | undefined =
       serverSearchParams.type === 'null' ? null : serverSearchParams.type;
 
-    return mx.http.authedRequest<Awaited<ReturnType<MatrixClient['publicRooms']>>>(
-      Method.Post,
-      '/publicRooms',
-      {
-        server,
-      },
-      {
-        limit,
-        since: serverSearchParams.since,
-        filter: {
-          generic_search_term: serverSearchParams.term,
-          room_types: roomType !== undefined ? [roomType] : undefined,
-        },
-        third_party_instance_id: serverSearchParams.instance,
-      }
-    );
-  }, [mx, server, serverSearchParams]);
+    const result = await core.rooms.searchDirectory({
+      server,
+      limit,
+      since: serverSearchParams.since,
+      searchTerm: serverSearchParams.term,
+      roomTypes: roomType !== undefined && roomType !== null ? [roomType] : undefined,
+      thirdPartyInstanceId: serverSearchParams.instance,
+    });
+    if (!result.ok) throw result.error;
+    return result.value;
+  }, [core, server, serverSearchParams]);
 
   const { data, isLoading, error } = useQuery({
     queryKey: [
@@ -425,13 +425,8 @@ export function PublicRooms() {
     navigate(path);
   };
 
-  const paginateBack = () => {
-    const token = data?.prev_batch;
-    explore({ since: token });
-  };
-
   const paginateFront = () => {
-    const token = data?.next_batch;
+    const token = data?.nextBatch;
     explore({ since: token });
   };
 
@@ -586,21 +581,21 @@ export function PublicRooms() {
                     </Box>
                   )}
                   {data &&
-                    (data.chunk.length > 0 ? (
+                    (data.rooms.length > 0 ? (
                       <>
                         <RoomCardGrid>
-                          {data?.chunk.map((chunkRoom) => (
+                          {data.rooms.map((publicRoom) => (
                             <RoomCard
-                              key={chunkRoom.room_id}
-                              roomIdOrAlias={chunkRoom.canonical_alias ?? chunkRoom.room_id}
+                              key={publicRoom.roomId}
+                              roomIdOrAlias={publicRoom.canonicalAlias ?? publicRoom.roomId}
                               allRooms={allRooms}
-                              avatarUrl={chunkRoom.avatar_url}
-                              name={chunkRoom.name}
-                              topic={chunkRoom.topic}
-                              memberCount={chunkRoom.num_joined_members}
-                              roomType={chunkRoom.room_type}
+                              avatarUrl={publicRoom.avatarMxc}
+                              name={publicRoom.name}
+                              topic={publicRoom.topic}
+                              memberCount={publicRoom.joinedMembers}
+                              roomType={publicRoom.roomType}
                               onView={
-                                chunkRoom.room_type === RoomType.Space
+                                publicRoom.roomType === RoomType.Space
                                   ? navigateSpace
                                   : navigateRoom
                               }
@@ -615,24 +610,14 @@ export function PublicRooms() {
                           ))}
                         </RoomCardGrid>
 
-                        {(data.prev_batch || data.next_batch) && (
+                        {(data.nextBatch || undefined) && (
                           <Box justifyContent="Center" gap="200">
-                            <Button
-                              onClick={paginateBack}
-                              size="300"
-                              fill="Soft"
-                              disabled={!data.prev_batch}
-                            >
-                              <Text size="B300" truncate>
-                                Previous Page
-                              </Text>
-                            </Button>
                             <Box data-spacing-node grow="Yes" />
                             <Button
                               onClick={paginateFront}
                               size="300"
                               fill="Solid"
-                              disabled={!data.next_batch}
+                              disabled={!data.nextBatch}
                             >
                               <Text size="B300" truncate>
                                 Next Page

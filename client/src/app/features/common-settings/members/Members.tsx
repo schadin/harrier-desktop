@@ -22,15 +22,14 @@ import {
   toRem,
 } from 'folds';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { RoomMember } from 'matrix-js-sdk';
+import type { MemberView } from '@harrier/core';
+import { getMemberSearchStr } from '@harrier/core';
 import { Page, PageContent, PageHeader } from '../../../components/page';
-import { useRoom } from '../../../hooks/useRoom';
+import { useRequiredCoreRoomFromContext } from '../../../hooks/useRoom';
 import { useRoomMembers } from '../../../hooks/useRoomMembers';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
 import { useGetMemberPowerLevel, usePowerLevels } from '../../../hooks/usePowerLevels';
 import { VirtualTile } from '../../../components/virtualizer';
 import { MemberTile } from '../../../components/member-tile';
-import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
 import { getMxIdLocalPart, getMxIdServer } from '../../../utils/matrix';
 import { ServerBadge } from '../../../components/server-badge';
 import { useDebounce } from '../../../hooks/useDebounce';
@@ -39,7 +38,6 @@ import {
   useAsyncSearch,
   UseAsyncSearchOptions,
 } from '../../../hooks/useAsyncSearch';
-import { getMemberSearchStr } from '../../../utils/room';
 import { useMembershipFilter, useMembershipFilterMenu } from '../../../hooks/useMemberFilter';
 import { useMemberPowerSort, useMemberSort, useMemberSortMenu } from '../../../hooks/useMemberSort';
 import { settingsAtom } from '../../../state/settings';
@@ -52,10 +50,11 @@ import {
   useOpenUserRoomProfile,
   useUserRoomProfileState,
 } from '../../../state/hooks/userRoomProfile';
-import { useSpaceOptionally } from '../../../hooks/useSpace';
+import { useCoreSpace } from '../../../hooks/useSpace';
 import { useFlattenPowerTagMembers, useGetMemberPowerTag } from '../../../hooks/useMemberPowerTag';
 import { useRoomCreators } from '../../../hooks/useRoomCreators';
 import { getMouseEventCords } from '../../../utils/dom';
+import { getLoadedJoinedMemberCount } from './memberCount';
 
 const SEARCH_OPTIONS: UseAsyncSearchOptions = {
   limit: 1000,
@@ -68,21 +67,21 @@ const SEARCH_OPTIONS: UseAsyncSearchOptions = {
 };
 
 const mxIdToName = (mxId: string) => getMxIdLocalPart(mxId) ?? mxId;
-const getRoomMemberStr: SearchItemStrGetter<RoomMember> = (m, query) =>
+const getRoomMemberStr: SearchItemStrGetter<MemberView> = (m, query) =>
   getMemberSearchStr(m, query, mxIdToName);
 
 type MembersProps = {
   requestClose: () => void;
 };
 export function Members({ requestClose }: MembersProps) {
-  const mx = useMatrixClient();
-  const useAuthentication = useMediaAuthentication();
-  const room = useRoom();
-  const members = useRoomMembers(mx, room.roomId);
-  const fetchingMembers = members.length < room.getJoinedMemberCount();
+  const room = useRequiredCoreRoomFromContext();
+  const members = useRoomMembers(room.roomId);
+  const loadedJoinedCount = getLoadedJoinedMemberCount(members);
+  const memberCount = room.memberCount ?? loadedJoinedCount;
+  const fetchingMembers = loadedJoinedCount < memberCount;
   const openProfile = useOpenUserRoomProfile();
   const profileUser = useUserRoomProfileState();
-  const space = useSpaceOptionally();
+  const space = useCoreSpace();
 
   const powerLevels = usePowerLevels(room);
   const creators = useRoomCreators(room);
@@ -157,7 +156,7 @@ export function Members({ requestClose }: MembersProps) {
         <Box grow="Yes" gap="200">
           <Box grow="Yes" alignItems="Center" gap="200">
             <Text size="H3" truncate>
-              {room.getJoinedMemberCount()} Members
+              {memberCount} Members
             </Text>
           </Box>
           <Box shrink="No">
@@ -323,10 +322,7 @@ export function Members({ requestClose }: MembersProps) {
                             data-user-id={tagOrMember.userId}
                             onClick={handleMemberClick}
                             aria-pressed={profileUser?.userId === tagOrMember.userId}
-                            mx={mx}
-                            room={room}
                             member={tagOrMember}
-                            useAuthentication={useAuthentication}
                             after={
                               server && (
                                 <Box as="span" shrink="No" alignSelf="End">

@@ -29,16 +29,20 @@ import React, {
 } from 'react';
 import { useAtomValue } from 'jotai';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Room } from 'matrix-js-sdk';
+import type { RoomView } from '@harrier/core';
 import { stopPropagation } from '../../utils/keyboard';
 import { useDirects, useRooms, useSpaces } from '../../state/hooks/roomList';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useRoomSortSource } from '../../hooks/useRoomSort';
 import { allRoomsAtom } from '../../state/room-list/roomList';
 import { mDirectAtom } from '../../state/mDirectList';
 import { roomToParentsAtom } from '../../state/room/roomToParents';
-import { useAllJoinedRoomsSet, useGetRoom } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
+import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
+import { useCore } from '../../hooks/useCore';
+import { sendRoomState } from '../../hooks/useCoreRoomState';
 import { VirtualTile } from '../../components/virtualizer';
-import { getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../utils/room';
+import { rateLimitedActions } from '../../utils/matrix';
+import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';
 import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
 import { nameInitials } from '../../utils/common';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
@@ -51,8 +55,6 @@ import {
 import { highlightText, makeHighlightRegex } from '../../plugins/react-custom-html-parser';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { StateEvent } from '../../../types/matrix/room';
-import { getViaServers } from '../../plugins/via-servers';
-import { rateLimitedActions } from '../../utils/matrix';
 import { useAlive } from '../../hooks/useAlive';
 
 const SEARCH_OPTS: UseAsyncSearchOptions = {
@@ -71,29 +73,30 @@ type AddExistingModalProps = {
   requestClose: () => void;
 };
 export function AddExistingModal({ parentId, space, requestClose }: AddExistingModalProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const sortSource = useRoomSortSource();
   const useAuthentication = useMediaAuthentication();
   const alive = useAlive();
 
   const mDirects = useAtomValue(mDirectAtom);
-  const spaces = useSpaces(mx, allRoomsAtom);
-  const rooms = useRooms(mx, allRoomsAtom, mDirects);
-  const directs = useDirects(mx, allRoomsAtom, mDirects);
+  const spaces = useSpaces(allRoomsAtom);
+  const rooms = useRooms(allRoomsAtom, mDirects);
+  const directs = useDirects(allRoomsAtom, mDirects);
   const roomIdToParents = useAtomValue(roomToParentsAtom);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const [selected, setSelected] = useState<string[]>([]);
 
   const allRoomsSet = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allRoomsSet);
+  const getRoom = useGetCoreRoom(allRoomsSet);
 
   const allItems: string[] = useMemo(() => {
     const rIds = space ? [...spaces] : [...rooms, ...directs];
 
     return rIds
       .filter((rId) => rId !== parentId && !roomIdToParents.get(rId)?.has(parentId))
-      .sort(factoryRoomIdByAtoZ(mx));
-  }, [spaces, rooms, directs, space, parentId, roomIdToParents, mx]);
+      .sort(factoryRoomIdByAtoZ(sortSource));
+  }, [spaces, rooms, directs, space, parentId, roomIdToParents, sortSource]);
 
   const getRoomNameStr: SearchItemStrGetter<string> = useCallback(
     (rId) => getRoom(rId)?.name ?? rId,
@@ -128,25 +131,26 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
     searchRoom(value);
   };
 
-  const [applyState, applyChanges] = useAsyncCallback<undefined, Error, [Room[]]>(
+  const [applyState, applyChanges] = useAsyncCallback<undefined, Error, [RoomView[]]>(
     useCallback(
       async (selectedRooms) => {
         await rateLimitedActions(selectedRooms, async (room) => {
-          const via = getViaServers(room);
+          const via = room.viaServers;
 
-          await mx.sendStateEvent(
+          await sendRoomState(
+            core,
             parentId,
-            StateEvent.SpaceChild as any,
+            StateEvent.SpaceChild,
             {
               auto_join: false,
               suggested: false,
-              via,
+              via: [...via],
             },
             room.roomId
           );
         });
       },
-      [mx, parentId]
+      [core, parentId]
     )
   );
   const applyingChanges = applyState.status === AsyncStatus.Loading;
@@ -166,7 +170,7 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
   const handleApplyChanges = () => {
     const selectedRooms = selected
       .map((rId) => getRoom(rId))
-      .filter((room): room is Room => room !== undefined);
+      .filter((room): room is RoomView => room !== null);
     applyChanges(selectedRooms).then(() => {
       if (alive()) {
         setSelected([]);
@@ -277,13 +281,29 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
                               aria-pressed={selectedItem}
                               before={
                                 <Avatar size="200" radii={dm ? '400' : '300'}>
-                                  {dm || room.isSpaceRoom() ? (
+                                  {dm || room.isSpace ? (
                                     <RoomAvatar
                                       roomId={room.roomId}
                                       src={
                                         dm
-                                          ? getDirectRoomAvatarUrl(mx, room, 96, useAuthentication)
-                                          : getRoomAvatarUrl(mx, room, 96, useAuthentication)
+                                          ? resolveMediaUrl(
+                                              core,
+                                              toMediaRef(room.dmAvatarMxc ?? room.avatarMxc ?? '', {
+                                                width: 96,
+                                                height: 96,
+                                                resizeMethod: 'crop',
+                                              }),
+                                              { useAuthentication }
+                                            ) ?? undefined
+                                          : resolveMediaUrl(
+                                              core,
+                                              toMediaRef(room.avatarMxc ?? '', {
+                                                width: 96,
+                                                height: 96,
+                                                resizeMethod: 'crop',
+                                              }),
+                                              { useAuthentication }
+                                            ) ?? undefined
                                       }
                                       alt={room.name}
                                       renderFallback={() => (
@@ -295,8 +315,8 @@ export function AddExistingModal({ parentId, space, requestClose }: AddExistingM
                                   ) : (
                                     <RoomIcon
                                       size="200"
-                                      joinRule={room.getJoinRule()}
-                                      roomType={room.getType()}
+                                      joinRule={room.joinRule}
+                                      roomType={room.roomType}
                                     />
                                   )}
                                 </Avatar>

@@ -1,7 +1,14 @@
-import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { RoomToUnread } from '../../../../types/matrix/room';
+import type {
+  MemberView,
+  RoomView,
+  SessionView,
+  TimelineItem,
+  TimelineView,
+  UnreadCountView,
+  UserProfileView,
+} from '@harrier/core';
+import { factoryRoomIdByActivity } from '@harrier/core';
 import { getMxIdLocalPart } from '../../../utils/matrix';
-import { factoryRoomIdByActivity } from '../../../utils/sort';
 import { PaletteCategory, PaletteItem, ScoredPaletteItem } from './types';
 
 export type UnreadPreview = {
@@ -19,12 +26,10 @@ export type UnreadPreviewLabels = {
   encrypted: string;
 };
 
-const MESSAGE_EVENT_TYPES = ['m.room.message', 'm.room.encrypted', 'm.sticker'];
-
 const PREVIEW_BODY_LIMIT = 120;
 export const UNREAD_LIST_LIMIT = 30;
 
-const msgTypeToLabelKey = (msgtype: unknown): keyof UnreadPreviewLabels | undefined => {
+const msgTypeToLabelKey = (msgtype: string): keyof UnreadPreviewLabels | undefined => {
   switch (msgtype) {
     case 'm.image':
       return 'image';
@@ -39,97 +44,98 @@ const msgTypeToLabelKey = (msgtype: unknown): keyof UnreadPreviewLabels | undefi
   }
 };
 
-const getMessagePreviewBody = (mEvent: MatrixEvent, labels: UnreadPreviewLabels): string => {
-  const content = mEvent.getContent();
+type UnreadTimelineItem = Extract<
+  TimelineItem,
+  { kind: 'message' | 'encrypted' | 'sticker' | 'redacted' }
+>;
 
-  if (mEvent.isRedacted()) return labels.redacted;
-  if (mEvent.isDecryptionFailure()) return labels.encrypted;
-  if (mEvent.getType() === 'm.sticker') return labels.sticker;
+const MESSAGE_EVENT_TYPES = ['m.room.message', 'm.room.encrypted', 'm.sticker'];
 
-  const labelKey = msgTypeToLabelKey(content.msgtype);
+const isMessageItem = (item: TimelineItem): item is UnreadTimelineItem =>
+  item.kind === 'message' ||
+  item.kind === 'encrypted' ||
+  item.kind === 'sticker' ||
+  (item.kind === 'redacted' && MESSAGE_EVENT_TYPES.includes(item.eventType));
+
+const getMessagePreviewBody = (item: UnreadTimelineItem, labels: UnreadPreviewLabels): string => {
+  if (item.kind === 'redacted') return labels.redacted;
+  if (item.kind === 'encrypted') return labels.encrypted;
+  if (item.kind === 'sticker') return labels.sticker;
+
+  const labelKey = msgTypeToLabelKey(item.content.msgtype);
   if (labelKey) return labels[labelKey];
 
-  const body = typeof content.body === 'string' ? content.body : '';
+  const { body } = item.content;
   if (!body) return labels.encrypted;
   return body.length > PREVIEW_BODY_LIMIT ? `${body.slice(0, PREVIEW_BODY_LIMIT)}…` : body;
 };
 
-const getEventSenderName = (mx: MatrixClient, room: Room, senderId: string): string => {
-  const member = room.getMember(senderId);
-  if (member?.name) return member.name;
-  const user = mx.getUser(senderId);
-  if (user?.displayName) return user.displayName;
+const getEventSenderName = (
+  members: readonly MemberView[],
+  profiles: Readonly<Record<string, UserProfileView>>,
+  senderId: string
+): string => {
+  const member = members.find(({ userId }) => userId === senderId);
+  if (member?.displayName) return member.displayName;
+  const profile = profiles[senderId];
+  if (profile?.displayName) return profile.displayName;
   return getMxIdLocalPart(senderId) ?? senderId;
 };
 
-/**
- * Первое непрочитанное сообщение комнаты: первое входящее (не своё) событие
- * после прочитанного (read receipt) в живой таймлайн. Собственные сообщения
- * пропускаются — read receipt не сдвигается при их отправке, поэтому они не
- * должны попадать в превью как «непрочитанные».
- */
-const getFirstUnreadEvent = (room: Room, myUserId: string): MatrixEvent | undefined => {
-  const readUpToId = room.getEventReadUpTo(myUserId);
-  const timeline = room.getLiveTimeline().getEvents();
+export type UnreadPreviewInput = {
+  readonly session: SessionView | null;
+  readonly timeline: TimelineView;
+  readonly members: readonly MemberView[];
+  readonly profiles: Readonly<Record<string, UserProfileView>>;
+};
 
-  let startIndex = 0;
-  if (readUpToId) {
-    const readIndex = timeline.findIndex((ev) => ev.getId() === readUpToId);
-    // read receipt вне живой таймлайна (например, в старом сегменте) —
-    // в этом случае показываем с начала живой таймлайна
-    startIndex = readIndex === -1 ? 0 : readIndex + 1;
-  }
-
-  for (let i = startIndex; i < timeline.length; i += 1) {
-    const ev = timeline[i];
-    const isOwn = ev?.getSender() === myUserId;
-    if (ev && !isOwn && MESSAGE_EVENT_TYPES.includes(ev.getType())) {
-      return ev;
-    }
-  }
-  return undefined;
+const getFirstUnreadEvent = (
+  session: SessionView | null,
+  timeline: TimelineView
+): UnreadTimelineItem | undefined => {
+  const myUserId = session?.userId;
+  if (!myUserId) return undefined;
+  const startIndex = timeline.unreadStartIndex ?? 0;
+  return timeline.items
+    .slice(startIndex)
+    .find((item): item is UnreadTimelineItem => item.sender !== myUserId && isMessageItem(item));
 };
 
 export const getUnreadPreview = (
-  mx: MatrixClient,
-  room: Room,
+  input: UnreadPreviewInput,
   labels: UnreadPreviewLabels
 ): UnreadPreview | undefined => {
-  const myUserId = mx.getUserId();
-  if (!myUserId) return undefined;
-
-  const firstUnread = getFirstUnreadEvent(room, myUserId);
+  const firstUnread = getFirstUnreadEvent(input.session, input.timeline);
   if (!firstUnread) return undefined;
-
   return {
-    sender: getEventSenderName(mx, room, firstUnread.getSender() ?? ''),
+    sender: getEventSenderName(input.members, input.profiles, firstUnread.sender),
     body: getMessagePreviewBody(firstUnread, labels),
   };
 };
 
-/**
- * Список непрочитанных комнат в формате палитры:
- * с превью первого непрочитанного сообщения, сортировка — по highlight,
- * затем по количеству непрочитанных, затем по активности.
- */
+export type UnreadPaletteRoomInput = {
+  readonly item: PaletteItem;
+  readonly room: RoomView | null;
+  readonly timeline: TimelineView;
+  readonly members: readonly MemberView[];
+  readonly profiles: Readonly<Record<string, UserProfileView>>;
+  readonly unread: UnreadCountView;
+};
+
 export const buildUnreadPaletteItems = (
-  items: PaletteItem[],
-  mx: MatrixClient,
-  roomToUnread: RoomToUnread,
+  session: SessionView | null,
+  rooms: readonly UnreadPaletteRoomInput[],
   labels: UnreadPreviewLabels
 ): ScoredPaletteItem[] => {
   const unreadItems: ScoredPaletteItem[] = [];
 
-  items.forEach((item) => {
+  rooms.forEach(({ item, timeline, members, profiles, unread }) => {
     if (item.category !== PaletteCategory.Rooms) return;
     const { roomId } = item;
     if (!roomId) return;
+    if (unread.total === 0 && unread.highlight === 0) return;
 
-    const unread = roomToUnread.get(roomId);
-    if (!unread || (unread.total === 0 && unread.highlight === 0)) return;
-
-    const room = mx.getRoom(roomId);
-    const preview = room ? getUnreadPreview(mx, room, labels) : undefined;
+    const preview = getUnreadPreview({ session, timeline, members, profiles }, labels);
     const itemWithPreview: PaletteItem = preview
       ? { ...item, preview: `${preview.sender}: ${preview.body}` }
       : item;
@@ -140,15 +146,19 @@ export const buildUnreadPaletteItems = (
     });
   });
 
+  const byActivity = factoryRoomIdByActivity((roomId) => {
+    const room = rooms.find((entry) => entry.item.roomId === roomId)?.room;
+    return room ? { name: room.name, lastActiveTimestamp: room.lastActiveTimestamp } : undefined;
+  });
+
   unreadItems.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    return factoryRoomIdByActivity(mx)(a.item.roomId ?? '', b.item.roomId ?? '');
+    return byActivity(a.item.roomId ?? '', b.item.roomId ?? '');
   });
 
   return unreadItems.slice(0, UNREAD_LIST_LIMIT);
 };
 
-/** Вхождение строки запроса в заголовке/превью (без fuzzy-ранжирования) */
 export const matchUnreadItem = (item: PaletteItem, query: string): boolean => {
   const q = query.trim().toLowerCase();
   if (!q) return true;

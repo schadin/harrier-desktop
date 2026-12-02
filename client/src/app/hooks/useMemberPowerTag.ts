@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { MatrixClient, Room, RoomMember } from 'matrix-js-sdk';
+import type { HarrierCore, MemberView } from '@harrier/core';
 import { getPowerLevelTag, PowerLevelTags, usePowerLevelTags } from './usePowerLevelTags';
 import { IPowerLevels, readPowerLevel } from './usePowerLevels';
 import { MemberPowerTag, MemberPowerTagIcon } from '../../types/matrix/room';
@@ -10,7 +10,7 @@ import { accessibleColor } from '../plugins/color';
 export type GetMemberPowerTag = (userId: string) => MemberPowerTag;
 
 export const useGetMemberPowerTag = (
-  room: Room,
+  room: { roomId: string },
   creators: Set<string>,
   powerLevels: IPowerLevels
 ) => {
@@ -33,12 +33,15 @@ export const useGetMemberPowerTag = (
 };
 
 export const getPowerTagIconSrc = (
-  mx: MatrixClient,
+  core: HarrierCore,
   useAuthentication: boolean,
   icon: MemberPowerTagIcon
 ): string | undefined =>
   icon?.key?.startsWith('mxc://')
-    ? mx.mxcUrlToHttp(icon.key, 96, 96, 'scale', undefined, undefined, useAuthentication) ?? '🌻'
+    ? core.media.url(
+        { mxcUrl: icon.key, width: 96, height: 96, resizeMethod: 'scale' },
+        { useAuthentication }
+      ) ?? '🌻'
     : icon?.key;
 
 export const useAccessiblePowerTagColors = (
@@ -66,12 +69,12 @@ export const useAccessiblePowerTagColors = (
 };
 
 export const useFlattenPowerTagMembers = (
-  members: RoomMember[],
+  members: MemberView[],
   getTag: GetMemberPowerTag
-): Array<MemberPowerTag | RoomMember> => {
+): Array<MemberPowerTag | MemberView> => {
   const PLTagOrRoomMember = useMemo(() => {
     let prevTag: MemberPowerTag | undefined;
-    const tagOrMember: Array<MemberPowerTag | RoomMember> = [];
+    const tagOrMember: Array<MemberPowerTag | MemberView> = [];
     members.forEach((member) => {
       const tag = getTag(member.userId);
       if (tag !== prevTag) {

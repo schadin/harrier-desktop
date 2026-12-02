@@ -1,32 +1,31 @@
 import React from 'react';
 import { Box, color, Spinner, Switch, Text } from 'folds';
-import { JoinRule, MatrixError } from 'matrix-js-sdk';
-import { RoomJoinRulesEventContent } from 'matrix-js-sdk/lib/types';
+import type { CoreError } from '@harrier/core';
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../../room-settings/styles.css';
 import { SettingTile } from '../../../components/setting-tile';
-import { useRoom } from '../../../hooks/useRoom';
+import { useRequiredCoreRoomFromContext } from '../../../hooks/useRoom';
 import { useRoomDirectoryVisibility } from '../../../hooks/useRoomDirectoryVisibility';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import { StateEvent } from '../../../../types/matrix/room';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
-import { useStateEvent } from '../../../hooks/useStateEvent';
-import { ExtendedJoinRules } from '../../../components/JoinRulesSwitcher';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { useCoreRoomState } from '../../../hooks/useCoreRoomState';
+import { ExtendedJoinRules, JoinRule } from '../../../components/JoinRulesSwitcher';
+import type { RoomJoinRulesEventContent } from './RoomJoinRules';
 import { RoomPermissionsAPI } from '../../../hooks/useRoomPermissions';
 
 type RoomPublishProps = {
   permissions: RoomPermissionsAPI;
 };
 export function RoomPublish({ permissions }: RoomPublishProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const session = useCoreSession();
+  const room = useRequiredCoreRoomFromContext();
 
   const canEditCanonical = permissions.stateEvent(
     StateEvent.RoomCanonicalAlias,
-    mx.getSafeUserId()
+    session?.userId ?? ''
   );
-  const joinRuleEvent = useStateEvent(room, StateEvent.RoomJoinRules);
-  const content = joinRuleEvent?.getContent<RoomJoinRulesEventContent>();
+  const content = useCoreRoomState<RoomJoinRulesEventContent>(room, StateEvent.RoomJoinRules);
   const rule: ExtendedJoinRules = (content?.join_rule as ExtendedJoinRules) ?? JoinRule.Invite;
 
   const { visibilityState, setVisibility } = useRoomDirectoryVisibility(room.roomId);
@@ -48,7 +47,7 @@ export function RoomPublish({ permissions }: RoomPublishProps) {
       <SettingTile
         title="Publish to Directory"
         description={
-          room.isSpaceRoom()
+          room.isSpace
             ? 'List the space in the public directory to make it discoverable by others.'
             : 'List the room in the public directory to make it discoverable by others.'
         }
@@ -67,13 +66,13 @@ export function RoomPublish({ permissions }: RoomPublishProps) {
       >
         {visibilityState.status === AsyncStatus.Error && (
           <Text style={{ color: color.Critical.Main }} size="T200">
-            {(visibilityState.error as MatrixError).message}
+            {(visibilityState.error as CoreError).message}
           </Text>
         )}
 
         {toggleState.status === AsyncStatus.Error && (
           <Text style={{ color: color.Critical.Main }} size="T200">
-            {(toggleState.error as MatrixError).message}
+            {(toggleState.error as CoreError).message}
           </Text>
         )}
       </SettingTile>

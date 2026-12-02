@@ -9,32 +9,32 @@ import { ScreenSize, useScreenSizeContext } from '../../hooks/useScreenSize';
 import { useSetting } from '../../state/hooks/settings';
 import { settingsAtom } from '../../state/settings';
 import { PowerLevelsContextProvider, usePowerLevels } from '../../hooks/usePowerLevels';
-import { useRoom } from '../../hooks/useRoom';
+import { useRequiredCoreRoomFromContext } from '../../hooks/useRoom';
 import { useKeyDown } from '../../hooks/useKeyDown';
 import { markAsRead } from '../../utils/notifications';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCore } from '../../hooks/useCore';
 import { useRoomMembers } from '../../hooks/useRoomMembers';
 import { CallView } from '../call/CallView';
 import { RoomViewHeader } from './RoomViewHeader';
 import { callChatAtom } from '../../state/callEmbed';
 import { CallChatView } from './CallChatView';
 import { useCallEmbed } from '../../hooks/useCallEmbed';
-import { useCallMembers, useCallSession } from '../../hooks/useCall';
+import { hasCallSupport, useCoreCallMembers } from '../../hooks/useCall';
+import { RoomType } from '../../../types/matrix/room';
 
 export function Room() {
   const { eventId } = useParams();
-  const room = useRoom();
-  const mx = useMatrixClient();
+  const room = useRequiredCoreRoomFromContext();
+  const core = useCore();
 
-  const callSession = useCallSession(room);
-  const callMembers = useCallMembers(callSession);
+  const callMembers = useCoreCallMembers(room.roomId);
   const callEmbed = useCallEmbed();
 
   const [isDrawer] = useSetting(settingsAtom, 'isPeopleDrawer');
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   const screenSize = useScreenSizeContext();
   const powerLevels = usePowerLevels(room);
-  const members = useRoomMembers(mx, room.roomId);
+  const members = useRoomMembers(room.roomId);
   const chat = useAtomValue(callChatAtom);
 
   useKeyDown(
@@ -42,14 +42,16 @@ export function Room() {
     useCallback(
       (evt) => {
         if (isKeyHotkey('escape', evt)) {
-          markAsRead(mx, room.roomId, hideActivity);
+          markAsRead(core, room.roomId, hideActivity);
         }
       },
-      [mx, room.roomId, hideActivity]
+      [core, room.roomId, hideActivity]
     )
   );
 
-  const callView = callEmbed?.roomId === room.roomId || room.isCallRoom() || callMembers.length > 0;
+  const callView =
+    callEmbed?.roomId === room.roomId ||
+    (hasCallSupport(core) && (room.roomType === RoomType.Call || callMembers.length > 0));
 
   return (
     <PowerLevelsContextProvider value={powerLevels}>

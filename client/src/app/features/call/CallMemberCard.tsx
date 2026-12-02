@@ -1,53 +1,47 @@
-import { CallMembership } from 'matrix-js-sdk/lib/matrixrtc/CallMembership';
+import type { CallParticipantView } from '@harrier/core';
 import React, { useState } from 'react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
-import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
 import { SequenceCard } from '../../components/sequence-card';
-import { getMemberAvatarMxc, getMemberDisplayName } from '../../utils/room';
-import { useRoom } from '../../hooks/useRoom';
-import { getMxIdLocalPart, mxcUrlToHttp } from '../../utils/matrix';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
+import { getMxIdLocalPart } from '../../utils/matrix';
 import { UserAvatar } from '../../components/user-avatar';
 import { getMouseEventCords } from '../../utils/dom';
+import { toMediaRef, useMediaSource } from '../../utils/coreMedia';
 import * as css from './styles.css';
 
 type CallMemberCardProps = {
-  member: CallMembership;
+  roomId: string;
+  member: CallParticipantView;
 };
-export function CallMemberCard({ member }: CallMemberCardProps) {
-  const mx = useMatrixClient();
-  const useAuthentication = useMediaAuthentication();
-  const room = useRoom();
 
+export function CallMemberCard({ roomId, member }: CallMemberCardProps) {
+  const members = useRoomMembers(roomId);
   const openUserProfile = useOpenUserRoomProfile();
 
   const { userId } = member;
+  const roomMember = userId ? members.find((candidate) => candidate.userId === userId) : undefined;
+  const avatarMxc = roomMember?.avatarMxc;
+  const avatarUrl = useMediaSource(
+    avatarMxc ? toMediaRef(avatarMxc, { width: 96, height: 96 }) : undefined
+  );
   if (!userId) return null;
 
-  const name = getMemberDisplayName(room, userId) ?? getMxIdLocalPart(userId) ?? userId;
-  const avatarMxc = getMemberAvatarMxc(room, userId);
-  const avatarUrl = avatarMxc
-    ? mxcUrlToHttp(mx, avatarMxc, useAuthentication, 96, 96) ?? undefined
-    : undefined;
+  const displayName = roomMember?.rawDisplayName;
+  const name =
+    (displayName === userId ? undefined : displayName) ?? getMxIdLocalPart(userId) ?? userId;
 
   const audioOnly = member.callIntent === 'audio';
 
   return (
     <SequenceCard
       as="button"
-      key={member.memberId}
+      key={member.memberId ?? `${member.userId}:${member.deviceId ?? ''}`}
       className={css.CallMemberCard}
       variant="SurfaceVariant"
       radii="500"
       onClick={(evt: any) =>
-        openUserProfile(
-          room.roomId,
-          undefined,
-          userId,
-          getMouseEventCords(evt.nativeEvent),
-          'Right'
-        )
+        openUserProfile(roomId, undefined, userId, getMouseEventCords(evt.nativeEvent), 'Right')
       }
     >
       <Box grow="Yes" gap="300" alignItems="Center">
@@ -71,10 +65,12 @@ export function CallMemberCard({ member }: CallMemberCardProps) {
 }
 
 export function CallMemberRenderer({
+  roomId,
   members,
   max = 4,
 }: {
-  members: CallMembership[];
+  roomId: string;
+  members: readonly CallParticipantView[];
   max?: number;
 }) {
   const [viewMore, setViewMore] = useState(false);
@@ -85,7 +81,11 @@ export function CallMemberRenderer({
   return (
     <>
       {truncatedMembers.map((member) => (
-        <CallMemberCard key={member.memberId} member={member} />
+        <CallMemberCard
+          key={member.memberId ?? `${member.userId}:${member.deviceId ?? ''}`}
+          roomId={roomId}
+          member={member}
+        />
       ))}
       {members.length > max && (
         <SequenceCard

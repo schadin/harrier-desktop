@@ -3,11 +3,9 @@ import { Box, Chip, Icon, IconButton, Icons, Line, Scroll, Spinner, Text, config
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useAtom, useAtomValue } from 'jotai';
 import { useNavigate } from 'react-router-dom';
-import { JoinRule, RestrictedAllowType, Room } from 'matrix-js-sdk';
-import { RoomJoinRulesEventContent } from 'matrix-js-sdk/lib/types';
-import { IHierarchyRoom } from 'matrix-js-sdk/lib/@types/spaces';
+import type { JsonObject, PublicRoomView } from '@harrier/core';
 import produce from 'immer';
-import { useSpace } from '../../hooks/useSpace';
+import { useRequiredCoreSpace } from '../../hooks/useSpace';
 import { Page, PageContent, PageContentCenter, PageHeroSection } from '../../components/page';
 import {
   HierarchyItem,
@@ -35,37 +33,42 @@ import {
 import { mDirectAtom } from '../../state/mDirectList';
 import { makeLobbyCategoryId } from '../../state/closedLobbyCategories';
 import { useCategoryHandler } from '../../hooks/useCategoryHandler';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCore } from '../../hooks/useCore';
+import { sendRoomState } from '../../hooks/useCoreRoomState';
 import { allRoomsAtom } from '../../state/room-list/roomList';
-import { getCanonicalAliasOrRoomId, rateLimitedActions } from '../../utils/matrix';
+import { rateLimitedActions } from '../../utils/matrix';
 import { getSpaceRoomPath } from '../../pages/pathUtils';
+import { getCanonicalAliasOrRoomId } from '../../utils/coreRoomNavigation';
 import { StateEvent } from '../../../types/matrix/room';
 import { CanDropCallback, useDnDMonitor } from './DnD';
 import { ASCIILexicalTable, orderKeys } from '../../utils/ASCIILexicalTable';
-import { getStateEvent } from '../../utils/room';
 import { useClosedLobbyCategoriesAtom } from '../../state/hooks/closedLobbyCategories';
 import {
-  makeCinnySpacesContent,
+  InCinnySpacesContent,
   sidebarItemWithout,
   useSidebarItems,
 } from '../../hooks/useSidebarItems';
-import { useOrphanSpaces } from '../../state/hooks/roomList';
-import { roomToParentsAtom } from '../../state/room/roomToParents';
 import { AccountDataEvent } from '../../../types/matrix/accountData';
 import { useRoomMembers } from '../../hooks/useRoomMembers';
 import { SpaceHierarchy } from './SpaceHierarchy';
-import { useGetRoom } from '../../hooks/useGetRoom';
+import { useGetCoreRoom, type GetCoreRoomCallback } from '../../hooks/useGetCoreRoom';
 import { useRoomSortComparator, useSpaceRoomSort } from '../../hooks/useRoomSort';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { getRoomPermissionsAPI } from '../../hooks/useRoomPermissions';
 import { getRoomCreatorsForRoomId } from '../../hooks/useRoomCreators';
 
+type RestrictedAllow = {
+  type?: string;
+  room_id?: string;
+};
+
 const useCanDropLobbyItem = (
-  space: Room,
+  space: { roomId: string },
   roomsPowerLevels: Map<string, IPowerLevels>,
-  getRoom: (roomId: string) => Room | undefined
+  getRoom: GetCoreRoomCallback
 ): CanDropCallback => {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const userId = core.auth.session.getSnapshot().value?.userId ?? '';
 
   const canDropSpace: CanDropCallback = useCallback(
     (item, container) => {
@@ -78,19 +81,19 @@ const useCanDropLobbyItem = (
       const containerSpaceId = space.roomId;
 
       const powerLevels = roomsPowerLevels.get(containerSpaceId) ?? {};
-      const creators = getRoomCreatorsForRoomId(mx, containerSpaceId);
+      const creators = getRoomCreatorsForRoomId(core, containerSpaceId);
       const permissions = getRoomPermissionsAPI(creators, powerLevels);
 
       if (
-        getRoom(containerSpaceId) === undefined ||
-        !permissions.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())
+        getRoom(containerSpaceId) === null ||
+        !permissions.stateEvent(StateEvent.SpaceChild, userId)
       ) {
         return false;
       }
 
       return true;
     },
-    [space, roomsPowerLevels, getRoom, mx]
+    [space, roomsPowerLevels, getRoom, userId, core]
   );
 
   const canDropRoom: CanDropCallback = useCallback(
@@ -99,36 +102,34 @@ const useCanDropLobbyItem = (
         'space' in container.item ? container.item.roomId : container.item.parentId;
 
       const draggingOutsideSpace = item.parentId !== containerSpaceId;
-      const restrictedItem = mx.getRoom(item.roomId)?.getJoinRule() === JoinRule.Restricted;
+      const restrictedItem =
+        core.rooms.room(item.roomId).getSnapshot().value?.joinRule === 'restricted';
 
       // check and do not allow restricted room to be dragged outside
       // current space if can't change `m.room.join_rules` `content.allow`
       if (draggingOutsideSpace && restrictedItem) {
         const itemPowerLevels = roomsPowerLevels.get(item.roomId) ?? {};
-        const itemCreators = getRoomCreatorsForRoomId(mx, item.roomId);
+        const itemCreators = getRoomCreatorsForRoomId(core, item.roomId);
         const itemPermissions = getRoomPermissionsAPI(itemCreators, itemPowerLevels);
 
-        const canChangeJoinRuleAllow = itemPermissions.stateEvent(
-          StateEvent.RoomJoinRules,
-          mx.getSafeUserId()
-        );
+        const canChangeJoinRuleAllow = itemPermissions.stateEvent(StateEvent.RoomJoinRules, userId);
         if (!canChangeJoinRuleAllow) {
           return false;
         }
       }
 
       const powerLevels = roomsPowerLevels.get(containerSpaceId) ?? {};
-      const creators = getRoomCreatorsForRoomId(mx, containerSpaceId);
+      const creators = getRoomCreatorsForRoomId(core, containerSpaceId);
       const permissions = getRoomPermissionsAPI(creators, powerLevels);
       if (
-        getRoom(containerSpaceId) === undefined ||
-        !permissions.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())
+        getRoom(containerSpaceId) === null ||
+        !permissions.stateEvent(StateEvent.SpaceChild, userId)
       ) {
         return false;
       }
       return true;
     },
-    [mx, getRoom, roomsPowerLevels]
+    [userId, core, getRoom, roomsPowerLevels]
   );
 
   const canDrop: CanDropCallback = useCallback(
@@ -153,14 +154,15 @@ const useCanDropLobbyItem = (
 
 export function Lobby() {
   const navigate = useNavigate();
-  const mx = useMatrixClient();
+  const core = useCore();
+  const userId = core.auth.session.getSnapshot().value?.userId ?? '';
   const mDirects = useAtomValue(mDirectAtom);
   const allRooms = useAtomValue(allRoomsAtom);
   const allJoinedRooms = useMemo(() => new Set(allRooms), [allRooms]);
-  const space = useSpace();
+  const space = useRequiredCoreSpace();
   const spacePowerLevels = usePowerLevels(space);
   const lex = useMemo(() => new ASCIILexicalTable(' '.charCodeAt(0), '~'.charCodeAt(0), 6), []);
-  const members = useRoomMembers(mx, space.roomId);
+  const members = useRoomMembers(space.roomId);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const heroSectionRef = useRef<HTMLDivElement>(null);
@@ -170,9 +172,15 @@ export function Lobby() {
   const screenSize = useScreenSizeContext();
   const [onTop, setOnTop] = useState(true);
   const [closedCategories, setClosedCategories] = useAtom(useClosedLobbyCategoriesAtom());
-  const [sidebarItems] = useSidebarItems(
-    useOrphanSpaces(mx, allRoomsAtom, useAtomValue(roomToParentsAtom))
+  const orphanSpaces = useMemo(
+    () =>
+      allRooms.filter((roomId) => {
+        const room = core.rooms.room(roomId).getSnapshot().value;
+        return room?.isSpace && core.rooms.parents(roomId).getSnapshot().value.length === 0;
+      }),
+    [core, allRooms]
   );
+  const [sidebarItems] = useSidebarItems(orphanSpaces);
   const sidebarSpaces = useMemo(() => {
     const sideSpaces = sidebarItems.flatMap((item) => {
       if (typeof item === 'string') return item;
@@ -182,14 +190,14 @@ export function Lobby() {
     return new Set(sideSpaces);
   }, [sidebarItems]);
 
-  const [spacesItems, setSpacesItem] = useState<Map<string, IHierarchyRoom>>(() => new Map());
+  const [spacesItems, setSpacesItem] = useState<Map<string, PublicRoomView>>(() => new Map());
 
   useElementSizeObserver(
     useCallback(() => heroSectionRef.current, []),
     useCallback((w, height) => setHeroSectionHeight(height), [])
   );
 
-  const getRoom = useGetRoom(allJoinedRooms);
+  const getRoom = useGetCoreRoom(allJoinedRooms);
 
   const sortComparator = useRoomSortComparator();
   const sortType = useSpaceRoomSort(space.roomId);
@@ -235,7 +243,7 @@ export function Lobby() {
 
             return [getRoom(i.space.roomId), ...childRooms];
           })
-          .filter((r) => !!r) as Room[],
+          .filter((r): r is NonNullable<typeof r> => !!r),
       [hierarchy, getRoom]
     )
   );
@@ -287,25 +295,26 @@ export function Lobby() {
             const parentPL = roomsPowerLevels.get(reorder.item.parentId);
             if (!parentPL) return false;
 
-            const creators = getRoomCreatorsForRoomId(mx, reorder.item.parentId);
+            const creators = getRoomCreatorsForRoomId(core, reorder.item.parentId);
             const permissions = getRoomPermissionsAPI(creators, parentPL);
-            const canEdit = permissions.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId());
+            const canEdit = permissions.stateEvent(StateEvent.SpaceChild, userId);
             return canEdit && reorder.orderKey !== currentOrders[index];
           });
 
         if (reorders) {
           await rateLimitedActions(reorders, async (reorder) => {
             if (!reorder.item.parentId) return;
-            await mx.sendStateEvent(
+            await sendRoomState(
+              core,
               reorder.item.parentId,
-              StateEvent.SpaceChild as any,
+              StateEvent.SpaceChild,
               { ...reorder.item.content, order: reorder.orderKey },
               reorder.item.roomId
             );
           });
         }
       },
-      [mx, hierarchy, lex, roomsPowerLevels]
+      [core, userId, hierarchy, lex, roomsPowerLevels]
     )
   );
   const reorderingSpace = reorderSpaceState.status === AsyncStatus.Loading;
@@ -313,7 +322,7 @@ export function Lobby() {
   const [reorderRoomState, reorderRoom] = useAsyncCallback(
     useCallback(
       async (item: HierarchyItem, containerItem: HierarchyItem) => {
-        const itemRoom = mx.getRoom(item.roomId);
+        const itemRoom = core.rooms.room(item.roomId).getSnapshot().value;
         if (!item.parentId) {
           return;
         }
@@ -323,27 +332,21 @@ export function Lobby() {
 
         // remove from current space
         if (item.parentId !== containerParentId) {
-          mx.sendStateEvent(item.parentId, StateEvent.SpaceChild as any, {}, item.roomId);
+          sendRoomState(core, item.parentId, StateEvent.SpaceChild, {}, item.roomId);
         }
 
-        if (
-          itemRoom &&
-          itemRoom.getJoinRule() === JoinRule.Restricted &&
-          item.parentId !== containerParentId
-        ) {
+        if (itemRoom && itemRoom.joinRule === 'restricted' && item.parentId !== containerParentId) {
           // change join rule allow parameter when dragging
           // restricted room from one space to another
-          const joinRuleContent = getStateEvent(
-            itemRoom,
-            StateEvent.RoomJoinRules
-          )?.getContent<RoomJoinRulesEventContent>();
+          const { joinRuleContent } = itemRoom;
 
           if (joinRuleContent) {
-            const allow =
-              joinRuleContent.allow?.filter((allowRule) => allowRule.room_id !== item.parentId) ??
-              [];
-            allow.push({ type: RestrictedAllowType.RoomMembership, room_id: containerParentId });
-            mx.sendStateEvent(itemRoom.roomId, StateEvent.RoomJoinRules as any, {
+            const currentAllow = Array.isArray(joinRuleContent.allow)
+              ? (joinRuleContent.allow as RestrictedAllow[])
+              : [];
+            const allow = currentAllow.filter((allowRule) => allowRule.room_id !== item.parentId);
+            allow.push({ type: 'm.room_membership', room_id: containerParentId });
+            sendRoomState(core, itemRoom.roomId, StateEvent.RoomJoinRules, {
               ...joinRuleContent,
               allow,
             });
@@ -383,16 +386,17 @@ export function Lobby() {
 
         if (reorders) {
           await rateLimitedActions(reorders, async (reorder) => {
-            await mx.sendStateEvent(
+            await sendRoomState(
+              core,
               containerParentId,
-              StateEvent.SpaceChild as any,
+              StateEvent.SpaceChild,
               { ...reorder.item.content, order: reorder.orderKey },
               reorder.item.roomId
             );
           });
         }
       },
-      [mx, hierarchy, lex]
+      [core, hierarchy, lex]
     )
   );
   const reorderingRoom = reorderRoomState.status === AsyncStatus.Loading;
@@ -417,11 +421,11 @@ export function Lobby() {
   );
 
   const handleSpacesFound = useCallback(
-    (sItems: IHierarchyRoom[]) => {
-      setSpaceRooms({ type: 'PUT', roomIds: sItems.map((i) => i.room_id) });
+    (sItems: PublicRoomView[]) => {
+      setSpaceRooms({ type: 'PUT', roomIds: sItems.map((i) => i.roomId) });
       setSpacesItem((current) => {
         const newItems = produce(current, (draft) => {
-          sItems.forEach((item) => draft.set(item.room_id, item));
+          sItems.forEach((item) => draft.set(item.roomId, item));
         });
         return current.size === newItems.size ? current : newItems;
       });
@@ -436,8 +440,8 @@ export function Lobby() {
   const handleOpenRoom: MouseEventHandler<HTMLButtonElement> = (evt) => {
     const rId = evt.currentTarget.getAttribute('data-room-id');
     if (!rId) return;
-    const pSpaceIdOrAlias = getCanonicalAliasOrRoomId(mx, space.roomId);
-    navigate(getSpaceRoomPath(pSpaceIdOrAlias, getCanonicalAliasOrRoomId(mx, rId)));
+    const pSpaceIdOrAlias = getCanonicalAliasOrRoomId(core, space.roomId, allRooms);
+    navigate(getSpaceRoomPath(pSpaceIdOrAlias, getCanonicalAliasOrRoomId(core, rId, allRooms)));
   };
 
   const togglePinToSidebar = useCallback(
@@ -446,10 +450,18 @@ export function Lobby() {
       if (!sidebarSpaces.has(rId)) {
         newItems.push(rId);
       }
-      const newSpacesContent = makeCinnySpacesContent(mx, newItems);
-      mx.setAccountData(AccountDataEvent.CinnySpaces as any, newSpacesContent as any);
+      const currentContent = core.auth.accountData(AccountDataEvent.CinnySpaces).getSnapshot()
+        .value as unknown as InCinnySpacesContent | null;
+      const newSpacesContent: InCinnySpacesContent = {
+        ...(currentContent ?? {}),
+        sidebar: newItems,
+      };
+      core.auth.setAccountData(
+        AccountDataEvent.CinnySpaces,
+        newSpacesContent as unknown as JsonObject
+      );
     },
-    [mx, sidebarItems, sidebarSpaces]
+    [core, sidebarItems, sidebarSpaces]
   );
 
   return (
@@ -524,7 +536,6 @@ export function Lobby() {
                             disabledReorder={reordering}
                             disabledRoomReorder={sortType !== 'manual'}
                             nextSpaceId={nextSpaceId}
-                            getRoom={getRoom}
                             pinned={sidebarSpaces.has(item.space.roomId)}
                             togglePinToSidebar={togglePinToSidebar}
                             onSpacesFound={handleSpacesFound}

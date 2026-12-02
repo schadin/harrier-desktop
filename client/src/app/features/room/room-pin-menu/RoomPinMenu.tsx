@@ -1,7 +1,5 @@
 /* eslint-disable react/destructuring-assignment */
 import React, { forwardRef, MouseEventHandler, useCallback, useMemo, useRef } from 'react';
-import { MatrixEvent, Room } from 'matrix-js-sdk';
-import { RoomPinnedEventsEventContent } from 'matrix-js-sdk/lib/types';
 import {
   Avatar,
   Box,
@@ -18,20 +16,23 @@ import {
   Text,
   toRem,
 } from 'folds';
+import type { TimelineItem } from '@harrier/core';
 import { Opts as LinkifyOpts } from 'linkifyjs';
 import { HTMLReactParserOptions } from 'html-react-parser';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import type { RoomPinnedEventsEventContent } from '../../../../types/matrix/protocol';
 import { useRoomPinnedEvents } from '../../../hooks/useRoomPinnedEvents';
 import * as css from './RoomPinMenu.css';
 import { SequenceCard } from '../../../components/sequence-card';
-import { useRoomEvent } from '../../../hooks/useRoomEvent';
+import { useCoreEvent } from '../../../hooks/useCoreTimeline';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { useRoomMembers } from '../../../hooks/useRoomMembers';
 import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
 import {
   AvatarBase,
   DefaultPlaceholder,
   ImageContent,
   MessageNotDecryptedContent,
-  MessageUnsupportedContent,
   ModernLayout,
   MSticker,
   RedactedContent,
@@ -41,15 +42,12 @@ import {
   UsernameBold,
 } from '../../../components/message';
 import { UserAvatar } from '../../../components/user-avatar';
-import { getMxIdLocalPart, mxcUrlToHttp } from '../../../utils/matrix';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
-import {
-  getEditedEvent,
-  getMemberAvatarMxc,
-  getMemberDisplayName,
-  getStateEvent,
-} from '../../../utils/room';
-import { GetContentCallback, MessageEvent, StateEvent } from '../../../../types/matrix/room';
+import { getMxIdLocalPart } from '../../../utils/matrix';
+import { toMediaRef, useMediaSource } from '../../../utils/coreMedia';
+import { useCore } from '../../../hooks/useCore';
+import { sendRoomState, useCoreRoomState } from '../../../hooks/useCoreRoomState';
+import { GetContentCallback, StateEvent } from '../../../../types/matrix/room';
+import type { IImageContent } from '../../../../types/matrix/common';
 import { useMentionClickHandler } from '../../../hooks/useMentionClickHandler';
 import { useSpoilerClickHandler } from '../../../hooks/useSpoilerClickHandler';
 import {
@@ -59,13 +57,10 @@ import {
   makeMentionCustomProps,
   renderMatrixMention,
 } from '../../../plugins/react-custom-html-parser';
-import { RenderMatrixEvent, useMatrixEventRenderer } from '../../../hooks/useMatrixEventRenderer';
 import { RenderMessageContent } from '../../../components/RenderMessageContent';
-import { requestRoomKey } from '../../../utils/keyRequest';
 import { useSetting } from '../../../state/hooks/settings';
 import { settingsAtom } from '../../../state/settings';
 import * as customHtmlCss from '../../../styles/CustomHtml.css';
-import { EncryptedContent } from '../message';
 import { Image } from '../../../components/media';
 import { ImageViewer } from '../../../components/image-viewer';
 import { useRoomNavigate } from '../../../hooks/useRoomNavigate';
@@ -88,10 +83,95 @@ import {
 } from '../../../hooks/useMemberPowerTag';
 import { useRoomCreatorsTag } from '../../../hooks/useRoomCreatorsTag';
 
+function PinnedUserAvatar({
+  userId,
+  avatarMxc,
+  name,
+}: {
+  userId: string;
+  avatarMxc?: string;
+  name: string;
+}) {
+  const src = useMediaSource(
+    avatarMxc ? toMediaRef(avatarMxc, { width: 48, height: 48, resizeMethod: 'crop' }) : undefined
+  );
+
+  return (
+    <UserAvatar
+      userId={userId}
+      src={src}
+      alt={name}
+      renderFallback={() => <Icon size="200" src={Icons.User} filled />}
+    />
+  );
+}
+
+const renderPinnedContent = (
+  item: TimelineItem,
+  displayName: string,
+  mediaAutoLoad: boolean,
+  urlPreview: boolean,
+  htmlReactParserOptions: HTMLReactParserOptions,
+  linkifyOpts: LinkifyOpts
+): React.ReactNode => {
+  switch (item.kind) {
+    case 'redacted':
+      return <RedactedContent />;
+    case 'sticker':
+      return (
+        <MSticker
+          content={item.content as unknown as IImageContent}
+          renderImageContent={(props) => (
+            <ImageContent
+              {...props}
+              autoPlay={mediaAutoLoad}
+              renderImage={(p) => <Image {...p} loading="lazy" />}
+              renderViewer={(p) => <ImageViewer {...p} />}
+            />
+          )}
+        />
+      );
+    case 'message': {
+      const getContent = (() => item.content.raw) as GetContentCallback;
+      return (
+        <RenderMessageContent
+          displayName={displayName}
+          msgType={item.content.msgtype}
+          ts={item.timestamp}
+          getContent={getContent}
+          edited={item.edited === true}
+          mediaAutoLoad={mediaAutoLoad}
+          urlPreview={urlPreview}
+          htmlReactParserOptions={htmlReactParserOptions}
+          linkifyOpts={linkifyOpts}
+          outlineAttachment
+        />
+      );
+    }
+    case 'encrypted':
+      return (
+        <Text>
+          <MessageNotDecryptedContent />
+        </Text>
+      );
+    case 'state':
+    case 'unsupported':
+      return (
+        <Box grow="Yes" direction="Column">
+          <Text size="T400" priority="300">
+            <code className={customHtmlCss.Code}>{item.eventType}</code>
+            {' event'}
+          </Text>
+        </Box>
+      );
+    default:
+      return null;
+  }
+};
+
 type PinnedMessageProps = {
-  room: Room;
+  roomId: string;
   eventId: string;
-  renderContent: RenderMatrixEvent<[MatrixEvent, string, GetContentCallback]>;
   onOpen: (roomId: string, eventId: string) => void;
   canPinEvent: boolean;
   getMemberPowerTag: GetMemberPowerTag;
@@ -99,11 +179,14 @@ type PinnedMessageProps = {
   legacyUsernameColor: boolean;
   hour24Clock: boolean;
   dateFormatString: string;
+  mediaAutoLoad: boolean;
+  urlPreview: boolean;
+  htmlReactParserOptions: HTMLReactParserOptions;
+  linkifyOpts: LinkifyOpts;
 };
 function PinnedMessage({
-  room,
+  roomId,
   eventId,
-  renderContent,
   onOpen,
   canPinEvent,
   getMemberPowerTag,
@@ -111,28 +194,38 @@ function PinnedMessage({
   legacyUsernameColor,
   hour24Clock,
   dateFormatString,
+  mediaAutoLoad,
+  urlPreview,
+  htmlReactParserOptions,
+  linkifyOpts,
 }: PinnedMessageProps) {
-  const pinnedEvent = useRoomEvent(room, eventId);
+  const pinnedItem = useCoreEvent(roomId, eventId);
+  const members = useRoomMembers(roomId);
   const useAuthentication = useMediaAuthentication();
-  const mx = useMatrixClient();
+  const core = useCore();
+  const pinnedState = useCoreRoomState<RoomPinnedEventsEventContent>(
+    { roomId },
+    StateEvent.RoomPinnedEvents
+  );
 
   const [unpinState, unpin] = useAsyncCallback(
     useCallback(() => {
-      const pinEvent = getStateEvent(room, StateEvent.RoomPinnedEvents);
-      const content = pinEvent?.getContent<RoomPinnedEventsEventContent>() ?? { pinned: [] };
+      const content = pinnedState ?? { pinned: [] };
       const newContent: RoomPinnedEventsEventContent = {
         pinned: content.pinned.filter((id) => id !== eventId),
       };
 
-      return mx.sendStateEvent(room.roomId, StateEvent.RoomPinnedEvents as any, newContent);
-    }, [room, eventId, mx])
+      return sendRoomState(core, roomId, StateEvent.RoomPinnedEvents, newContent).then(
+        () => newContent
+      );
+    }, [core, roomId, eventId, pinnedState])
   );
 
   const handleOpenClick: MouseEventHandler = (evt) => {
     evt.stopPropagation();
     const evtId = evt.currentTarget.getAttribute('data-event-id');
     if (!evtId) return;
-    onOpen(room.roomId, evtId);
+    onOpen(roomId, evtId);
   };
 
   const handleUnpinClick: MouseEventHandler = (evt) => {
@@ -164,8 +257,8 @@ function PinnedMessage({
     </Box>
   );
 
-  if (pinnedEvent === undefined) return <DefaultPlaceholder variant="Secondary" />;
-  if (pinnedEvent === null)
+  if (pinnedItem === undefined) return <DefaultPlaceholder variant="Secondary" />;
+  if (pinnedItem === null)
     return (
       <Box gap="300" justifyContent="SpaceBetween" alignItems="Center">
         <Box>
@@ -175,17 +268,21 @@ function PinnedMessage({
       </Box>
     );
 
-  const sender = pinnedEvent.getSender()!;
-  const displayName = getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender;
-  const senderAvatarMxc = getMemberAvatarMxc(room, sender);
-  const getContent = (() => pinnedEvent.getContent()) as GetContentCallback;
+  const { sender } = pinnedItem;
+  const member = members.find((entry) => entry.userId === sender);
+  const rawDisplayName = member?.rawDisplayName;
+  const displayName =
+    rawDisplayName !== undefined && rawDisplayName !== sender
+      ? rawDisplayName
+      : getMxIdLocalPart(sender) ?? sender;
+  const senderAvatarMxc = member?.avatarMxc;
 
   const memberPowerTag = getMemberPowerTag(sender);
   const tagColor = memberPowerTag?.color
     ? accessibleTagColors?.get(memberPowerTag.color)
     : undefined;
   const tagIconSrc = memberPowerTag?.icon
-    ? getPowerTagIconSrc(mx, useAuthentication, memberPowerTag.icon)
+    ? getPowerTagIconSrc(core, useAuthentication, memberPowerTag.icon)
     : undefined;
 
   const usernameColor = legacyUsernameColor ? colorMXID(sender) : tagColor;
@@ -195,17 +292,7 @@ function PinnedMessage({
       before={
         <AvatarBase>
           <Avatar size="300">
-            <UserAvatar
-              userId={sender}
-              src={
-                senderAvatarMxc
-                  ? mxcUrlToHttp(mx, senderAvatarMxc, useAuthentication, 48, 48, 'crop') ??
-                    undefined
-                  : undefined
-              }
-              alt={displayName}
-              renderFallback={() => <Icon size="200" src={Icons.User} filled />}
-            />
+            <PinnedUserAvatar userId={sender} avatarMxc={senderAvatarMxc} name={displayName} />
           </Avatar>
         </AvatarBase>
       }
@@ -221,46 +308,54 @@ function PinnedMessage({
             {tagIconSrc && <PowerIcon size="100" iconSrc={tagIconSrc} />}
           </Box>
           <Time
-            ts={pinnedEvent.getTs()}
+            ts={pinnedItem.timestamp}
             hour24Clock={hour24Clock}
             dateFormatString={dateFormatString}
           />
         </Box>
         {renderOptions()}
       </Box>
-      {pinnedEvent.replyEventId && (
+      {pinnedItem.kind === 'message' && pinnedItem.replyTo && (
         <Reply
-          room={room}
-          replyEventId={pinnedEvent.replyEventId}
-          threadRootId={pinnedEvent.threadRootId}
+          roomId={roomId}
+          replyEventId={pinnedItem.replyTo}
+          threadRootId={pinnedItem.threadRoot}
           onClick={handleOpenClick}
           getMemberPowerTag={getMemberPowerTag}
           accessibleTagColors={accessibleTagColors}
           legacyUsernameColor={legacyUsernameColor}
         />
       )}
-      {renderContent(pinnedEvent.getType(), false, pinnedEvent, displayName, getContent)}
+      {renderPinnedContent(
+        pinnedItem,
+        displayName,
+        mediaAutoLoad,
+        urlPreview,
+        htmlReactParserOptions,
+        linkifyOpts
+      )}
     </ModernLayout>
   );
 }
 
 type RoomPinMenuProps = {
-  room: Room;
+  roomId: string;
   requestClose: () => void;
 };
 export const RoomPinMenu = forwardRef<HTMLDivElement, RoomPinMenuProps>(
-  ({ room, requestClose }, ref) => {
-    const mx = useMatrixClient();
-    const userId = mx.getUserId()!;
+  ({ roomId, requestClose }, ref) => {
+    const core = useCore();
+    const session = useCoreSession();
+    const userId = session?.userId ?? '';
     const powerLevels = usePowerLevelsContext();
-    const creators = useRoomCreators(room);
+    const creators = useRoomCreators({ roomId });
 
     const permissions = useRoomPermissions(creators, powerLevels);
     const canPinEvent = permissions.stateEvent(StateEvent.RoomPinnedEvents, userId);
 
     const creatorsTag = useRoomCreatorsTag();
-    const powerLevelTags = usePowerLevelTags(room, powerLevels);
-    const getMemberPowerTag = useGetMemberPowerTag(room, creators, powerLevels);
+    const powerLevelTags = usePowerLevelTags({ roomId }, powerLevels);
+    const getMemberPowerTag = useGetMemberPowerTag({ roomId }, creators, powerLevels);
 
     const theme = useTheme();
     const accessibleTagColors = useAccessiblePowerTagColors(
@@ -269,7 +364,7 @@ export const RoomPinMenu = forwardRef<HTMLDivElement, RoomPinMenuProps>(
       powerLevelTags
     );
 
-    const pinnedEvents = useRoomPinnedEvents(room);
+    const pinnedEvents = useRoomPinnedEvents({ roomId });
     const sortedPinnedEvent = useMemo(() => Array.from(pinnedEvents).reverse(), [pinnedEvents]);
     const useAuthentication = useMediaAuthentication();
     const [mediaAutoLoad] = useSetting(settingsAtom, 'mediaAutoLoad');
@@ -291,164 +386,31 @@ export const RoomPinMenu = forwardRef<HTMLDivElement, RoomPinMenuProps>(
       overscan: 4,
     });
 
-    const mentionClickHandler = useMentionClickHandler(room.roomId);
+    const mentionClickHandler = useMentionClickHandler(roomId);
     const spoilerClickHandler = useSpoilerClickHandler();
 
     const linkifyOpts = useMemo<LinkifyOpts>(
       () => ({
         ...LINKIFY_OPTS,
         render: factoryRenderLinkifyWithMention((href) =>
-          renderMatrixMention(mx, room.roomId, href, makeMentionCustomProps(mentionClickHandler))
+          renderMatrixMention(core, roomId, href, makeMentionCustomProps(mentionClickHandler))
         ),
       }),
-      [mx, room, mentionClickHandler]
+      [core, roomId, mentionClickHandler]
     );
     const htmlReactParserOptions = useMemo<HTMLReactParserOptions>(
       () =>
-        getReactCustomHtmlParser(mx, room.roomId, {
+        getReactCustomHtmlParser(core, roomId, {
           linkifyOpts,
           useAuthentication,
           handleSpoilerClick: spoilerClickHandler,
           handleMentionClick: mentionClickHandler,
         }),
-      [mx, room, linkifyOpts, mentionClickHandler, spoilerClickHandler, useAuthentication]
+      [core, roomId, linkifyOpts, mentionClickHandler, spoilerClickHandler, useAuthentication]
     );
 
-    const renderMatrixEvent = useMatrixEventRenderer<[MatrixEvent, string, GetContentCallback]>(
-      {
-        [MessageEvent.RoomMessage]: (event, displayName, getContent) => {
-          if (event.isRedacted()) {
-            return (
-              <RedactedContent reason={event.getUnsigned().redacted_because?.content.reason} />
-            );
-          }
-
-          return (
-            <RenderMessageContent
-              displayName={displayName}
-              msgType={event.getContent().msgtype ?? ''}
-              ts={event.getTs()}
-              getContent={getContent}
-              edited={!!event.replacingEvent()}
-              mediaAutoLoad={mediaAutoLoad}
-              urlPreview={urlPreview}
-              htmlReactParserOptions={htmlReactParserOptions}
-              linkifyOpts={linkifyOpts}
-              outlineAttachment
-            />
-          );
-        },
-        [MessageEvent.RoomMessageEncrypted]: (event, displayName) => {
-          const eventId = event.getId()!;
-          const evtTimeline = room.getTimelineForEvent(eventId);
-
-          const mEvent = evtTimeline?.getEvents().find((e) => e.getId() === eventId);
-
-          if (!mEvent || !evtTimeline) {
-            return (
-              <Box grow="Yes" direction="Column">
-                <Text size="T400" priority="300">
-                  <code className={customHtmlCss.Code}>{event.getType()}</code>
-                  {' event'}
-                </Text>
-              </Box>
-            );
-          }
-
-          return (
-            <EncryptedContent mEvent={mEvent}>
-              {() => {
-                if (mEvent.isRedacted()) return <RedactedContent />;
-                if (mEvent.getType() === MessageEvent.Sticker)
-                  return (
-                    <MSticker
-                      content={mEvent.getContent()}
-                      renderImageContent={(props) => (
-                        <ImageContent
-                          {...props}
-                          autoPlay={mediaAutoLoad}
-                          renderImage={(p) => <Image {...p} loading="lazy" />}
-                          renderViewer={(p) => <ImageViewer {...p} />}
-                        />
-                      )}
-                    />
-                  );
-                if (mEvent.getType() === MessageEvent.RoomMessage) {
-                  const editedEvent = getEditedEvent(eventId, mEvent, evtTimeline.getTimelineSet());
-                  const getContent = (() =>
-                    editedEvent?.getContent()['m.new_content'] ??
-                    mEvent.getContent()) as GetContentCallback;
-
-                  return (
-                    <RenderMessageContent
-                      displayName={displayName}
-                      msgType={mEvent.getContent().msgtype ?? ''}
-                      ts={mEvent.getTs()}
-                      edited={!!editedEvent || !!mEvent.replacingEvent()}
-                      getContent={getContent}
-                      mediaAutoLoad={mediaAutoLoad}
-                      urlPreview={urlPreview}
-                      htmlReactParserOptions={htmlReactParserOptions}
-                      linkifyOpts={linkifyOpts}
-                      decryptionFailureReason={mEvent.decryptionFailureReason}
-                      onRequestKey={() => requestRoomKey(mx, mEvent)}
-                    />
-                  );
-                }
-                if (mEvent.getType() === MessageEvent.RoomMessageEncrypted)
-                  return (
-                    <Text>
-                      <MessageNotDecryptedContent />
-                    </Text>
-                  );
-                return (
-                  <Text>
-                    <MessageUnsupportedContent />
-                  </Text>
-                );
-              }}
-            </EncryptedContent>
-          );
-        },
-        [MessageEvent.Sticker]: (event, displayName, getContent) => {
-          if (event.isRedacted()) {
-            return (
-              <RedactedContent reason={event.getUnsigned().redacted_because?.content.reason} />
-            );
-          }
-          return (
-            <MSticker
-              content={getContent()}
-              renderImageContent={(props) => (
-                <ImageContent
-                  {...props}
-                  autoPlay={mediaAutoLoad}
-                  renderImage={(p) => <Image {...p} loading="lazy" />}
-                  renderViewer={(p) => <ImageViewer {...p} />}
-                />
-              )}
-            />
-          );
-        },
-      },
-      undefined,
-      (event) => {
-        if (event.isRedacted()) {
-          return <RedactedContent reason={event.getUnsigned().redacted_because?.content.reason} />;
-        }
-        return (
-          <Box grow="Yes" direction="Column">
-            <Text size="T400" priority="300">
-              <code className={customHtmlCss.Code}>{event.getType()}</code>
-              {' event'}
-            </Text>
-          </Box>
-        );
-      }
-    );
-
-    const handleOpen = (roomId: string, eventId: string) => {
-      navigateRoom(roomId, eventId);
+    const handleOpen = (targetRoomId: string, eventId: string) => {
+      navigateRoom(targetRoomId, eventId);
       requestClose();
     };
 
@@ -492,9 +454,8 @@ export const RoomPinMenu = forwardRef<HTMLDivElement, RoomPinMenuProps>(
                             direction="Column"
                           >
                             <PinnedMessage
-                              room={room}
+                              roomId={roomId}
                               eventId={eventId}
-                              renderContent={renderMatrixEvent}
                               onOpen={handleOpen}
                               canPinEvent={canPinEvent}
                               getMemberPowerTag={getMemberPowerTag}
@@ -502,6 +463,10 @@ export const RoomPinMenu = forwardRef<HTMLDivElement, RoomPinMenuProps>(
                               legacyUsernameColor={legacyUsernameColor || direct}
                               hour24Clock={hour24Clock}
                               dateFormatString={dateFormatString}
+                              mediaAutoLoad={mediaAutoLoad}
+                              urlPreview={urlPreview}
+                              htmlReactParserOptions={htmlReactParserOptions}
+                              linkifyOpts={linkifyOpts}
                             />
                           </SequenceCard>
                         </VirtualTile>

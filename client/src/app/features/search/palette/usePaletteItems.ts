@@ -1,17 +1,19 @@
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Icons } from 'folds';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCore } from '../../../hooks/useCore';
+import { getSafeSessionUserId, useCoreSession } from '../../../hooks/useCoreSession';
 import { useRoomNavigate } from '../../../hooks/useRoomNavigate';
 import { useSelectedRoom } from '../../../hooks/router/useSelectedRoom';
 import { useDirects, useRooms, useSpaces } from '../../../state/hooks/roomList';
 import { mDirectAtom } from '../../../state/mDirectList';
 import { allRoomsAtom } from '../../../state/room-list/roomList';
 import { roomToUnreadAtom } from '../../../state/room/roomToUnread';
-import { useAllJoinedRoomsSet, useGetRoom } from '../../../hooks/useGetRoom';
-import { getDMRoomFor, getMxIdLocalPart, guessDmRoomUserId } from '../../../utils/matrix';
+import { useAllJoinedRoomsSet } from '../../../hooks/useAllJoinedRoomsSet';
+import { useGetCoreRoom } from '../../../hooks/useGetCoreRoom';
+import { getMxIdLocalPart } from '../../../utils/matrix';
 import { getDirectCreatePath } from '../../../pages/pathUtils';
 import { useOpenSettingsPage } from '../../../state/settingsNav';
 import { SettingsPages } from '../../settings';
@@ -33,27 +35,26 @@ import {
 } from '../../../hooks/useRoomsNotificationPreferences';
 import { markAsRead } from '../../../utils/notifications';
 import { PaletteCategory, PaletteItem } from './types';
+import { buildPeoplePaletteItems } from './people';
 
 const useRoomItems = (): PaletteItem[] => {
-  const mx = useMatrixClient();
   const { navigateRoom } = useRoomNavigate();
   const allRoomsSet = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allRoomsSet);
+  const getRoom = useGetCoreRoom(allRoomsSet);
   const mDirects = useAtomValue(mDirectAtom);
-  const rooms = useRooms(mx, allRoomsAtom, mDirects);
-  const directs = useDirects(mx, allRoomsAtom, mDirects);
+  const rooms = useRooms(allRoomsAtom, mDirects);
+  const directs = useDirects(allRoomsAtom, mDirects);
 
   return useMemo(() => {
-    const myUserId = mx.getSafeUserId();
     const makeItem = (roomId: string, dm: boolean): PaletteItem => {
       const room = getRoom(roomId);
       const title = room?.name ?? roomId;
       const keywords = [roomId];
-      const canonicalAlias = room?.getCanonicalAlias();
+      const canonicalAlias = room?.canonicalAlias;
       if (canonicalAlias) keywords.push(canonicalAlias);
       let subtitle: string | undefined;
       if (dm && room) {
-        const dmUserId = guessDmRoomUserId(room, myUserId);
+        const { dmUserId } = room;
         if (dmUserId) {
           keywords.push(dmUserId, getMxIdLocalPart(dmUserId) ?? '');
           subtitle = dmUserId;
@@ -74,22 +75,21 @@ const useRoomItems = (): PaletteItem[] => {
       ...rooms.map((roomId) => makeItem(roomId, false)),
       ...directs.map((roomId) => makeItem(roomId, true)),
     ];
-  }, [mx, getRoom, rooms, directs, navigateRoom]);
+  }, [getRoom, rooms, directs, navigateRoom]);
 };
 
 const useSpaceItems = (): PaletteItem[] => {
-  const mx = useMatrixClient();
   const { navigateSpace } = useRoomNavigate();
-  const spaces = useSpaces(mx, allRoomsAtom);
+  const spaces = useSpaces(allRoomsAtom);
   const allRoomsSet = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allRoomsSet);
+  const getRoom = useGetCoreRoom(allRoomsSet);
 
   return useMemo(
     () =>
       spaces.map((roomId) => {
         const room = getRoom(roomId);
         const keywords = [roomId];
-        const canonicalAlias = room?.getCanonicalAlias();
+        const canonicalAlias = room?.canonicalAlias;
         if (canonicalAlias) keywords.push(canonicalAlias);
         return {
           id: `space:${roomId}`,
@@ -105,52 +105,35 @@ const useSpaceItems = (): PaletteItem[] => {
 };
 
 const usePeopleItems = (): PaletteItem[] => {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const session = useCoreSession();
   const navigate = useNavigate();
   const { navigateRoom } = useRoomNavigate();
   const allRoomsSet = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allRoomsSet);
+  const getRoom = useGetCoreRoom(allRoomsSet);
   const mDirects = useAtomValue(mDirectAtom);
-  const directs = useDirects(mx, allRoomsAtom, mDirects);
-  // mx.getUsers() меняется по мере синка; пересчитываем при смене списка комнат
-  // как дешёвый индикатор обновления известных пользователей
-  const rooms = useRooms(mx, allRoomsAtom, mDirects);
+  const directs = useDirects(allRoomsAtom, mDirects);
+  const knownUsersStore = core.presence.knownUsers;
+  const knownUsers = useSyncExternalStore(
+    knownUsersStore.subscribe,
+    knownUsersStore.getSnapshot,
+    knownUsersStore.getSnapshot
+  ).value;
+  const myUserId = getSafeSessionUserId(session);
 
   return useMemo(() => {
-    const myUserId = mx.getSafeUserId();
     const dmPartnerIds = new Set<string>();
     directs.forEach((roomId) => {
       const room = getRoom(roomId);
-      if (room) dmPartnerIds.add(guessDmRoomUserId(room, myUserId));
+      if (room?.dmUserId) dmPartnerIds.add(room.dmUserId);
     });
-    const users = mx
-      .getUsers()
-      .filter(
-        (user) => user.userId !== myUserId && (dmPartnerIds.has(user.userId) || !!user.displayName)
-      );
 
-    return users.map((user) => {
-      const { userId } = user;
-      const localPart = getMxIdLocalPart(userId) ?? userId;
-      return {
-        id: `user:${userId}`,
-        category: PaletteCategory.People,
-        title: user.displayName ?? localPart,
-        subtitle: userId,
-        keywords: [userId, localPart],
-        dm: dmPartnerIds.has(userId),
-        run: () => {
-          const dmRoom = getDMRoomFor(mx, userId);
-          if (dmRoom) {
-            navigateRoom(dmRoom.roomId);
-          } else {
-            navigate(`${getDirectCreatePath()}?userId=${encodeURIComponent(userId)}`);
-          }
-        },
-      };
+    return buildPeoplePaletteItems(core, knownUsers, myUserId, dmPartnerIds, {
+      navigateRoom,
+      navigateDirectCreate: (userId) =>
+        navigate(`${getDirectCreatePath()}?userId=${encodeURIComponent(userId)}`),
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mx, directs, rooms, getRoom, navigate, navigateRoom]);
+  }, [core, knownUsers, myUserId, directs, getRoom, navigate, navigateRoom]);
 };
 
 type SettingsPageDef = {
@@ -218,7 +201,7 @@ export type PaletteActionHandlers = {
 };
 
 const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): PaletteItem[] => {
-  const mx = useMatrixClient();
+  const core = useCore();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const openCreateRoomModal = useOpenCreateRoomModal();
@@ -226,7 +209,7 @@ const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): Pale
   const [customPresets] = useSetting(settingsAtom, 'statusPresets');
   const [statusNoticeRoomId] = useSetting(settingsAtom, 'statusNoticeRoomId');
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
-  const currentStatus = useCustomStatus(mx.getSafeUserId());
+  const currentStatus = useCustomStatus(core.auth.session.getSnapshot().value?.userId ?? '');
   const roomToUnread = useAtomValue(roomToUnreadAtom);
   const selectedRoomId = useSelectedRoom();
   const notificationPreferences = useRoomsNotificationPreferences();
@@ -244,7 +227,7 @@ const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): Pale
         }),
         keywords: ['status', 'статус', preset.text],
         icon: Icons.Heart,
-        run: () => setCustomStatusWithTime(mx, preset.emoji, preset.text, statusNoticeRoomId),
+        run: () => setCustomStatusWithTime(core, preset.emoji, preset.text, statusNoticeRoomId),
       });
     });
 
@@ -255,7 +238,7 @@ const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): Pale
         title: t('CommandPalette.actions.clearStatus', 'Clear status'),
         keywords: ['status', 'clear', 'статус'],
         icon: Icons.Cross,
-        run: () => clearCustomStatus(mx),
+        run: () => clearCustomStatus(core),
       });
     }
 
@@ -271,7 +254,7 @@ const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): Pale
           : t('CommandPalette.actions.muteRoom', 'Mute this room'),
         keywords: ['mute', 'unmute', 'notifications', 'уведомления'],
         icon: muted ? Icons.BellRing : Icons.BellMute,
-        run: () => setRoomNotificationPreference(mx, selectedRoomId, nextMode, previousMode),
+        run: () => setRoomNotificationPreference(core, selectedRoomId, nextMode, previousMode),
       });
     }
 
@@ -287,7 +270,7 @@ const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): Pale
         keywords: ['read', 'unread', 'прочитать'],
         icon: Icons.CheckTwice,
         run: async () => {
-          await Promise.all(unreadRoomIds.map((roomId) => markAsRead(mx, roomId, hideActivity)));
+          await Promise.all(unreadRoomIds.map((roomId) => markAsRead(core, roomId, hideActivity)));
         },
       });
     }
@@ -337,7 +320,7 @@ const useActionItems = ({ onLogout, onShowUnread }: PaletteActionHandlers): Pale
 
     return items;
   }, [
-    mx,
+    core,
     t,
     navigate,
     customPresets,

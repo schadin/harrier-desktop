@@ -1,17 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Avatar, Box, config, Icon, IconButton, Icons, IconSrc, MenuItem, Text } from 'folds';
-import { JoinRule } from 'matrix-js-sdk';
 import { PageNav, PageNavContent, PageNavHeader, PageRoot } from '../../components/page';
 import { ScreenSize, useScreenSizeContext } from '../../hooks/useScreenSize';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
-import { mxcUrlToHttp } from '../../utils/matrix';
+import { toMediaRef, useMediaUrl } from '../../utils/coreMedia';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
-import { useRoomAvatar, useRoomJoinRule, useRoomName } from '../../hooks/useRoomMeta';
+import { useCoreRoomMeta } from '../../hooks/useCoreRoomMeta';
 import { mDirectAtom } from '../../state/mDirectList';
 import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
 import { SpaceSettingsPage } from '../../state/spaceSettings';
-import { useRoom } from '../../hooks/useRoom';
+import { useRoomId } from '../../hooks/useRoom';
 import { EmojisStickers } from '../common-settings/emojis-stickers';
 import { Members } from '../common-settings/members';
 import { DeveloperTools } from '../common-settings/developer-tools';
@@ -61,18 +59,18 @@ type SpaceSettingsProps = {
   requestClose: () => void;
 };
 export function SpaceSettings({ initialPage, requestClose }: SpaceSettingsProps) {
-  const room = useRoom();
-  const mx = useMatrixClient();
+  const roomId = useRoomId();
   const useAuthentication = useMediaAuthentication();
   const mDirects = useAtomValue(mDirectAtom);
 
-  const roomAvatar = useRoomAvatar(room, mDirects.has(room.roomId));
-  const roomName = useRoomName(room);
-  const joinRuleContent = useRoomJoinRule(room);
+  const meta = useCoreRoomMeta(roomId);
+  const roomAvatar = mDirects.has(roomId) ? meta.dmAvatarMxc : meta.avatarMxc;
+  const roomName = meta.name;
 
-  const avatarUrl = roomAvatar
-    ? mxcUrlToHttp(mx, roomAvatar, useAuthentication, 96, 96, 'crop') ?? undefined
-    : undefined;
+  const avatarUrl =
+    useMediaUrl(toMediaRef(roomAvatar ?? '', { width: 96, height: 96, resizeMethod: 'crop' }), {
+      useAuthentication,
+    }) ?? undefined;
 
   const screenSize = useScreenSizeContext();
   const [activePage, setActivePage] = useState<SpaceSettingsPage | undefined>(() => {
@@ -98,14 +96,14 @@ export function SpaceSettings({ initialPage, requestClose }: SpaceSettingsProps)
               <Box grow="Yes" gap="200">
                 <Avatar size="200" radii="300">
                   <RoomAvatar
-                    roomId={room.roomId}
+                    roomId={roomId}
                     src={avatarUrl}
                     alt={roomName}
                     renderFallback={() => (
                       <RoomIcon
-                        roomType={room.getType()}
+                        roomType={meta.roomType}
                         size="50"
-                        joinRule={joinRuleContent?.join_rule ?? JoinRule.Invite}
+                        joinRule={meta.joinRule ?? 'invite'}
                         filled
                       />
                     )}

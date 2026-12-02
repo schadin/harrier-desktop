@@ -1,9 +1,8 @@
 /* eslint-disable react/destructuring-assignment */
 import React, {
-  Dispatch,
+  ReactNode,
   MouseEventHandler,
   RefObject,
-  SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,24 +10,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  Direction,
-  EventTimeline,
-  EventTimelineSet,
-  EventTimelineSetHandlerMap,
-  IContent,
-  MatrixClient,
-  MatrixEvent,
-  Room,
-  RoomEvent,
-  RoomEventHandlerMap,
-} from 'matrix-js-sdk';
 import { HTMLReactParserOptions } from 'html-react-parser';
 import classNames from 'classnames';
 import { ReactEditor } from 'slate-react';
 import { Editor } from 'slate';
-import to from 'await-to-js';
 import { useAtomValue, useSetAtom } from 'jotai';
+import type { DecryptionFailureCode, ReactionCountView, TimelineItem } from '@harrier/core';
 import {
   Badge,
   Box,
@@ -47,8 +34,9 @@ import {
 import { isKeyHotkey } from 'is-hotkey';
 import { Opts as LinkifyOpts } from 'linkifyjs';
 import { useTranslation } from 'react-i18next';
-import { eventWithShortcode, factoryEventSentBy, getMxIdLocalPart } from '../../utils/matrix';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { MsgType } from '../../../types/matrix/protocol';
+import { getMxIdLocalPart } from '../../utils/matrix';
+import { useCoreSession } from '../../hooks/useCoreSession';
 import { useDsTaskBotSettings } from '../../state/dsTaskBot';
 import { parseBotMessage } from '../ds-task-bot/parser';
 import {
@@ -83,21 +71,16 @@ import {
   renderMatrixMention,
 } from '../../plugins/react-custom-html-parser';
 import {
-  canEditEvent,
-  decryptAllTimelineEvent,
-  getEditedEvent,
-  getEventReactions,
-  getLatestEditableEvt,
-  getMemberDisplayName,
-  getReactionContent,
-  isMembershipChanged,
+  getMemberAvatarMxcFromMembers,
+  getMemberDisplayNameFromMembers,
+  isMembershipContentChanged,
 } from '../../utils/room';
-import { isVisibleTimelineEvent } from '../../utils/timelineVisibility';
-import { sendEventSafely } from '../../utils/send';
+import { isVisibleTimelineItem } from '../../utils/timelineVisibility';
+import { notifySendError } from '../../utils/send';
 import { useSetting } from '../../state/hooks/settings';
 import { MessageLayout, settingsAtom } from '../../state/settings';
-import { useMatrixEventRenderer } from '../../hooks/useMatrixEventRenderer';
-import { Reactions, Message, Event, EncryptedContent } from './message';
+import { Reactions, Message, Event } from './message';
+import { toggleReaction } from './message/reactionToggle';
 import { useMemberEventParser } from '../../hooks/useMemberEventParser';
 import * as customHtmlCss from '../../styles/CustomHtml.css';
 import { RoomIntro } from '../../components/room-intro';
@@ -114,6 +97,7 @@ import { createMentionElement, isEmptyEditor, moveCursor } from '../../component
 import { roomIdToReplyDraftAtomFamily } from '../../state/room/roomInputDrafts';
 import { usePowerLevelsContext } from '../../hooks/usePowerLevels';
 import { GetContentCallback, MessageEvent, StateEvent } from '../../../types/matrix/room';
+import { IImageContent } from '../../../types/matrix/common';
 import { useKeyDown } from '../../hooks/useKeyDown';
 import { useDocumentFocusChange } from '../../hooks/useDocumentFocusChange';
 import { RenderMessageContent } from '../../components/RenderMessageContent';
@@ -133,14 +117,23 @@ import { useIgnoredUsers } from '../../hooks/useIgnoredUsers';
 import { useImagePackRooms } from '../../hooks/useImagePackRooms';
 import { useIsDirectRoom } from '../../hooks/useRoom';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useCoreSpace } from '../../hooks/useSpace';
 import { useRoomCreators } from '../../hooks/useRoomCreators';
 import { useRoomPermissions } from '../../hooks/useRoomPermissions';
 import { useAccessiblePowerTagColors, useGetMemberPowerTag } from '../../hooks/useMemberPowerTag';
 import { useTheme } from '../../hooks/useTheme';
 import { useRoomCreatorsTag } from '../../hooks/useRoomCreatorsTag';
 import { usePowerLevelTags } from '../../hooks/usePowerLevelTags';
-import { useRoomReadMarkers } from '../../hooks/useRoomReadMarkers';
+import { useCore } from '../../hooks/useCore';
+import { useCoreRoom } from '../../hooks/useCoreRoom';
+import {
+  clearCoreTimelineFocus,
+  focusCoreEvent,
+  paginateCoreTimelineBackward,
+  paginateCoreTimelineForward,
+  useCoreTimeline,
+} from '../../hooks/useCoreTimeline';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
 
 const TimelineFloat = as<'div', css.TimelineFloatVariants>(
   ({ position, className, ...props }, ref) => (
@@ -165,81 +158,8 @@ const TimelineDivider = as<'div', { variant?: ContainerColor | 'Inherit' }>(
   )
 );
 
-export const getLiveTimeline = (room: Room): EventTimeline =>
-  room.getUnfilteredTimelineSet().getLiveTimeline();
-
-export const getEventTimeline = (room: Room, eventId: string): EventTimeline | undefined => {
-  const timelineSet = room.getUnfilteredTimelineSet();
-  return timelineSet.getTimelineForEvent(eventId) ?? undefined;
-};
-
-export const getFirstLinkedTimeline = (
-  timeline: EventTimeline,
-  direction: Direction
-): EventTimeline => {
-  const linkedTm = timeline.getNeighbouringTimeline(direction);
-  if (!linkedTm) return timeline;
-  return getFirstLinkedTimeline(linkedTm, direction);
-};
-
-export const getLinkedTimelines = (timeline: EventTimeline): EventTimeline[] => {
-  const firstTimeline = getFirstLinkedTimeline(timeline, Direction.Backward);
-  const timelines: EventTimeline[] = [];
-
-  for (
-    let nextTimeline: EventTimeline | null = firstTimeline;
-    nextTimeline;
-    nextTimeline = nextTimeline.getNeighbouringTimeline(Direction.Forward)
-  ) {
-    timelines.push(nextTimeline);
-  }
-  return timelines;
-};
-
-export const timelineToEventsCount = (t: EventTimeline) => t.getEvents().length;
-export const getTimelinesEventsCount = (timelines: EventTimeline[]): number => {
-  const timelineEventCountReducer = (count: number, tm: EventTimeline) =>
-    count + timelineToEventsCount(tm);
-  return timelines.reduce(timelineEventCountReducer, 0);
-};
-
-export const getTimelineAndBaseIndex = (
-  timelines: EventTimeline[],
-  index: number
-): [EventTimeline | undefined, number] => {
-  let uptoTimelineLen = 0;
-  const timeline = timelines.find((t) => {
-    uptoTimelineLen += t.getEvents().length;
-    if (index < uptoTimelineLen) return true;
-    return false;
-  });
-  if (!timeline) return [undefined, 0];
-  return [timeline, uptoTimelineLen - timeline.getEvents().length];
-};
-
-export const getTimelineRelativeIndex = (absoluteIndex: number, timelineBaseIndex: number) =>
-  absoluteIndex - timelineBaseIndex;
-
-export const getTimelineEvent = (timeline: EventTimeline, index: number): MatrixEvent | undefined =>
-  timeline.getEvents()[index];
-
-export const getEventIdAbsoluteIndex = (
-  timelines: EventTimeline[],
-  eventTimeline: EventTimeline,
-  eventId: string
-): number | undefined => {
-  const timelineIndex = timelines.findIndex((t) => t === eventTimeline);
-  if (timelineIndex === -1) return undefined;
-  const eventIndex = eventTimeline.getEvents().findIndex((evt) => evt.getId() === eventId);
-  if (eventIndex === -1) return undefined;
-  const baseIndex = timelines
-    .slice(0, timelineIndex)
-    .reduce((accValue, timeline) => timeline.getEvents().length + accValue, 0);
-  return baseIndex + eventIndex;
-};
-
 type RoomTimelineProps = {
-  room: Room;
+  roomId: string;
   eventId?: string;
   roomInputRef: RefObject<HTMLElement>;
   editor: Editor;
@@ -247,206 +167,24 @@ type RoomTimelineProps = {
 
 const PAGINATION_LIMIT = 80;
 
-type Timeline = {
-  linkedTimelines: EventTimeline[];
-  range: ItemRange;
+const itemTimelineType = (item: TimelineItem): string => {
+  if (item.kind === 'state' || item.kind === 'unsupported') return item.eventType;
+  if (item.kind === 'sticker') return 'm.sticker';
+  if (item.kind === 'encrypted') return 'm.room.encrypted';
+  if (item.kind === 'redacted') return 'm.room.message';
+  return 'm.room.message';
 };
 
-const useEventTimelineLoader = (
-  mx: MatrixClient,
-  room: Room,
-  onLoad: (eventId: string, linkedTimelines: EventTimeline[], evtAbsIndex: number) => void,
-  onError: (err: Error | null) => void
-) => {
-  const loadEventTimeline = useCallback(
-    async (eventId: string) => {
-      const [err, replyEvtTimeline] = await to(
-        mx.getEventTimeline(room.getUnfilteredTimelineSet(), eventId)
-      );
-      if (!replyEvtTimeline) {
-        onError(err ?? null);
-        return;
-      }
-      const linkedTimelines = getLinkedTimelines(replyEvtTimeline);
-      const absIndex = getEventIdAbsoluteIndex(linkedTimelines, replyEvtTimeline, eventId);
+const isEditableItem = (item: TimelineItem, myUserId: string | null | undefined): boolean =>
+  item.kind === 'message' &&
+  item.sender === myUserId &&
+  (item.content.msgtype === MsgType.Text ||
+    item.content.msgtype === MsgType.Emote ||
+    item.content.msgtype === MsgType.Notice);
 
-      if (absIndex === undefined) {
-        onError(err ?? null);
-        return;
-      }
-
-      onLoad(eventId, linkedTimelines, absIndex);
-    },
-    [mx, room, onLoad, onError]
-  );
-
-  return loadEventTimeline;
-};
-
-const useTimelinePagination = (
-  mx: MatrixClient,
-  timeline: Timeline,
-  setTimeline: Dispatch<SetStateAction<Timeline>>,
-  limit: number
-) => {
-  const timelineRef = useRef(timeline);
-  timelineRef.current = timeline;
-  const alive = useAlive();
-
-  const handleTimelinePagination = useMemo(() => {
-    let fetching = false;
-
-    const recalibratePagination = (
-      linkedTimelines: EventTimeline[],
-      timelinesEventsCount: number[],
-      backwards: boolean
-    ) => {
-      const topTimeline = linkedTimelines[0];
-      const timelineMatch = (mt: EventTimeline) => (t: EventTimeline) => t === mt;
-
-      const newLTimelines = getLinkedTimelines(topTimeline);
-      const topTmIndex = newLTimelines.findIndex(timelineMatch(topTimeline));
-      const topAddedTm = topTmIndex === -1 ? [] : newLTimelines.slice(0, topTmIndex);
-
-      const topTmAddedEvt =
-        timelineToEventsCount(newLTimelines[topTmIndex]) - timelinesEventsCount[0];
-      const offsetRange = getTimelinesEventsCount(topAddedTm) + (backwards ? topTmAddedEvt : 0);
-
-      setTimeline((currentTimeline) => ({
-        linkedTimelines: newLTimelines,
-        range:
-          offsetRange > 0
-            ? {
-                start: currentTimeline.range.start + offsetRange,
-                end: currentTimeline.range.end + offsetRange,
-              }
-            : { ...currentTimeline.range },
-      }));
-    };
-
-    return async (backwards: boolean) => {
-      if (fetching) return;
-      const { linkedTimelines: lTimelines } = timelineRef.current;
-      const timelinesEventsCount = lTimelines.map(timelineToEventsCount);
-
-      const timelineToPaginate = backwards ? lTimelines[0] : lTimelines[lTimelines.length - 1];
-      if (!timelineToPaginate) return;
-
-      const paginationToken = timelineToPaginate.getPaginationToken(
-        backwards ? Direction.Backward : Direction.Forward
-      );
-      if (
-        !paginationToken &&
-        getTimelinesEventsCount(lTimelines) !==
-          getTimelinesEventsCount(getLinkedTimelines(timelineToPaginate))
-      ) {
-        recalibratePagination(lTimelines, timelinesEventsCount, backwards);
-        return;
-      }
-
-      fetching = true;
-      const [err] = await to(
-        mx.paginateEventTimeline(timelineToPaginate, {
-          backwards,
-          limit,
-        })
-      );
-      if (err) {
-        // TODO: handle pagination error.
-        return;
-      }
-      const fetchedTimeline =
-        timelineToPaginate.getNeighbouringTimeline(
-          backwards ? Direction.Backward : Direction.Forward
-        ) ?? timelineToPaginate;
-      // Decrypt all event ahead of render cycle
-      const roomId = fetchedTimeline.getRoomId();
-      const room = roomId ? mx.getRoom(roomId) : null;
-
-      if (room?.hasEncryptionStateEvent()) {
-        await to(decryptAllTimelineEvent(mx, fetchedTimeline));
-      }
-
-      fetching = false;
-      if (alive()) {
-        recalibratePagination(lTimelines, timelinesEventsCount, backwards);
-      }
-    };
-  }, [mx, alive, setTimeline, limit]);
-  return handleTimelinePagination;
-};
-
-const useLiveEventArrive = (room: Room, onArrive: (mEvent: MatrixEvent) => void) => {
-  useEffect(() => {
-    const handleTimelineEvent: EventTimelineSetHandlerMap[RoomEvent.Timeline] = (
-      mEvent,
-      eventRoom,
-      toStartOfTimeline,
-      removed,
-      data
-    ) => {
-      if (eventRoom?.roomId !== room.roomId || !data.liveEvent) return;
-      onArrive(mEvent);
-    };
-    const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (mEvent, eventRoom) => {
-      if (eventRoom?.roomId !== room.roomId) return;
-      onArrive(mEvent);
-    };
-
-    room.on(RoomEvent.Timeline, handleTimelineEvent);
-    room.on(RoomEvent.Redaction, handleRedaction);
-    return () => {
-      room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
-      room.removeListener(RoomEvent.Redaction, handleRedaction);
-    };
-  }, [room, onArrive]);
-};
-
-const useLiveTimelineRefresh = (room: Room, onRefresh: () => void) => {
-  useEffect(() => {
-    const handleTimelineRefresh: RoomEventHandlerMap[RoomEvent.TimelineRefresh] = (r) => {
-      if (r.roomId !== room.roomId) return;
-      onRefresh();
-    };
-
-    room.on(RoomEvent.TimelineRefresh, handleTimelineRefresh);
-    return () => {
-      room.removeListener(RoomEvent.TimelineRefresh, handleTimelineRefresh);
-    };
-  }, [room, onRefresh]);
-};
-
-const getInitialTimeline = (room: Room) => {
-  const linkedTimelines = getLinkedTimelines(getLiveTimeline(room));
-  const evLength = getTimelinesEventsCount(linkedTimelines);
-  return {
-    linkedTimelines,
-    range: {
-      start: Math.max(evLength - PAGINATION_LIMIT, 0),
-      end: evLength,
-    },
-  };
-};
-
-const getEmptyTimeline = () => ({
-  range: { start: 0, end: 0 },
-  linkedTimelines: [],
-});
-
-const getRoomUnreadInfo = (room: Room, scrollTo = false) => {
-  const readUptoEventId = room.getEventReadUpTo(room.client.getUserId() ?? '');
-  if (!readUptoEventId) return undefined;
-  const evtTimeline = getEventTimeline(room, readUptoEventId);
-  const latestTimeline = evtTimeline && getFirstLinkedTimeline(evtTimeline, Direction.Forward);
-  return {
-    readUptoEventId,
-    inLiveTimeline: latestTimeline === room.getLiveTimeline(),
-    scrollTo,
-  };
-};
-
-export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimelineProps) {
-  const mx = useMatrixClient();
+export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTimelineProps) {
+  const session = useCoreSession();
+  const myUserId = session?.userId ?? null;
   const dsTaskBotSettings = useDsTaskBotSettings();
   const openSettingsPage = useOpenSettingsPage();
   const useAuthentication = useMediaAuthentication();
@@ -455,24 +193,29 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
   const [messageSpacing] = useSetting(settingsAtom, 'messageSpacing');
   const [legacyUsernameColor] = useSetting(settingsAtom, 'legacyUsernameColor');
   const direct = useIsDirectRoom();
+  const roomMembers = useRoomMembers(roomId);
   const botCollapseAllowed = isCollapseAllowed(
     direct,
-    isDirectRoomWithBot(room, dsTaskBotSettings.botMxid)
+    isDirectRoomWithBot(roomMembers, dsTaskBotSettings.botMxid)
   );
   const [roomReadReceipts] = useSetting(settingsAtom, 'roomReadReceipts');
   const [directReadReceipts] = useSetting(settingsAtom, 'directReadReceipts');
-  const readMarkers = useRoomReadMarkers(room);
   const showReadReceiptAvatars = direct
     ? directReadReceipts === 'avatars'
     : roomReadReceipts === 'avatars';
-  const getReadReceiptUsers = (mEventId?: string): string[] | undefined =>
-    showReadReceiptAvatars && mEventId ? readMarkers.get(mEventId) : undefined;
+  const itemReactions = (timelineItem: TimelineItem): readonly ReactionCountView[] | undefined =>
+    timelineItem.reactions;
+  const getReadReceiptUsers = (timelineItem: TimelineItem): string[] | undefined => {
+    if (!showReadReceiptAvatars || timelineItem.kind !== 'message') return undefined;
+    return timelineItem.readBy ? [...timelineItem.readBy] : undefined;
+  };
   const [hideMembershipEvents] = useSetting(settingsAtom, 'hideMembershipEvents');
   const [hideNickAvatarEvents] = useSetting(settingsAtom, 'hideNickAvatarEvents');
   const [mediaAutoLoad] = useSetting(settingsAtom, 'mediaAutoLoad');
   const [urlPreview] = useSetting(settingsAtom, 'urlPreview');
   const [encUrlPreview] = useSetting(settingsAtom, 'encUrlPreview');
-  const showUrlPreview = room.hasEncryptionStateEvent() ? encUrlPreview : urlPreview;
+  const roomView = useCoreRoom(roomId);
+  const showUrlPreview = roomView?.encrypted ? encUrlPreview : urlPreview;
   const [showHiddenEvents] = useSetting(settingsAtom, 'showHiddenEvents');
   const [showDeveloperTools] = useSetting(settingsAtom, 'developerTools');
 
@@ -482,13 +225,13 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
   const ignoredUsersList = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsersList), [ignoredUsersList]);
 
-  const setReplyDraft = useSetAtom(roomIdToReplyDraftAtomFamily(room.roomId));
+  const setReplyDraft = useSetAtom(roomIdToReplyDraftAtomFamily(roomId));
   const powerLevels = usePowerLevelsContext();
-  const creators = useRoomCreators(room);
+  const creators = useRoomCreators({ roomId });
 
   const creatorsTag = useRoomCreatorsTag();
-  const powerLevelTags = usePowerLevelTags(room, powerLevels);
-  const getMemberPowerTag = useGetMemberPowerTag(room, creators, powerLevels);
+  const powerLevelTags = usePowerLevelTags({ roomId }, powerLevels);
+  const getMemberPowerTag = useGetMemberPowerTag({ roomId }, creators, powerLevels);
 
   const theme = useTheme();
   const accessiblePowerTagColors = useAccessiblePowerTagColors(
@@ -499,23 +242,41 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
 
   const permissions = useRoomPermissions(creators, powerLevels);
 
-  const canRedact = permissions.action('redact', mx.getSafeUserId());
-  const canDeleteOwn = permissions.event(MessageEvent.RoomRedaction, mx.getSafeUserId());
-  const canSendReaction = permissions.event(MessageEvent.Reaction, mx.getSafeUserId());
-  const canPinEvent = permissions.stateEvent(StateEvent.RoomPinnedEvents, mx.getSafeUserId());
+  const canRedact = permissions.action('redact', myUserId ?? '');
+  const canDeleteOwn = permissions.event(MessageEvent.RoomRedaction, myUserId ?? '');
+  const canSendReaction = permissions.event(MessageEvent.Reaction, myUserId ?? '');
+  const canPinEvent = permissions.stateEvent(StateEvent.RoomPinnedEvents, myUserId ?? '');
   const [editId, setEditId] = useState<string>();
 
   const roomToParents = useAtomValue(roomToParentsAtom);
-  const unread = useRoomUnread(room.roomId, roomToUnreadAtom);
+  const unread = useRoomUnread(roomId, roomToUnreadAtom);
   const { navigateRoom } = useRoomNavigate();
-  const mentionClickHandler = useMentionClickHandler(room.roomId);
+  const mentionClickHandler = useMentionClickHandler(roomId);
   const spoilerClickHandler = useSpoilerClickHandler();
   const openUserRoomProfile = useOpenUserRoomProfile();
-  const space = useSpaceOptionally();
+  const space = useCoreSpace();
 
-  const imagePackRooms: Room[] = useImagePackRooms(room.roomId, roomToParents);
+  const imagePackRooms = useImagePackRooms(roomId, roomToParents);
 
-  const [unreadInfo, setUnreadInfo] = useState(() => getRoomUnreadInfo(room, true));
+  const core = useCore();
+  const timelineView = useCoreTimeline(roomId);
+
+  const [unreadInfo, setUnreadInfo] = useState<
+    | {
+        readUptoEventId: string;
+        inLiveTimeline: boolean;
+        scrollTo: boolean;
+      }
+    | undefined
+  >(() => {
+    const readUptoEventId = timelineView.readUpTo;
+    if (!readUptoEventId) return undefined;
+    return {
+      readUptoEventId,
+      inLiveTimeline: timelineView.focusedEventId === undefined,
+      scrollTo: true,
+    };
+  });
   const readUptoEventIdRef = useRef<string>();
   if (unreadInfo) {
     readUptoEventIdRef.current = unreadInfo.readUptoEventId;
@@ -546,41 +307,88 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
     () => ({
       ...LINKIFY_OPTS,
       render: factoryRenderLinkifyWithMention((href) =>
-        renderMatrixMention(mx, room.roomId, href, makeMentionCustomProps(mentionClickHandler))
+        renderMatrixMention(core, roomId, href, makeMentionCustomProps(mentionClickHandler))
       ),
     }),
-    [mx, room, mentionClickHandler]
+    [core, roomId, mentionClickHandler]
   );
   const htmlReactParserOptions = useMemo<HTMLReactParserOptions>(
     () =>
-      getReactCustomHtmlParser(mx, room.roomId, {
+      getReactCustomHtmlParser(core, roomId, {
         linkifyOpts,
         useAuthentication,
         handleSpoilerClick: spoilerClickHandler,
         handleMentionClick: mentionClickHandler,
       }),
-    [mx, room, linkifyOpts, spoilerClickHandler, mentionClickHandler, useAuthentication]
+    [core, roomId, linkifyOpts, spoilerClickHandler, mentionClickHandler, useAuthentication]
   );
   const parseMemberEvent = useMemberEventParser();
 
-  const [timeline, setTimeline] = useState<Timeline>(() =>
-    eventId ? getEmptyTimeline() : getInitialTimeline(room)
-  );
-  const eventsLength = getTimelinesEventsCount(timeline.linkedTimelines);
-  const liveTimelineLinked =
-    timeline.linkedTimelines[timeline.linkedTimelines.length - 1] === getLiveTimeline(room);
-  const canPaginateBack =
-    typeof timeline.linkedTimelines[0]?.getPaginationToken(Direction.Backward) === 'string';
-  const rangeAtStart = timeline.range.start === 0;
-  const rangeAtEnd = timeline.range.end === eventsLength;
+  const { items } = timelineView;
+  const eventsLength = items.length;
+  const liveTimelineLinked = timelineView.focusedEventId === undefined;
+  const canPaginateBack = timelineView.hasBackwardHistory;
+  const [range, setRange] = useState<ItemRange>(() => ({ start: 0, end: 0 }));
+
+  const rangeAtStart = range.start === 0;
+  const rangeAtEnd = range.end === eventsLength;
   const atLiveEndRef = useRef(liveTimelineLinked && rangeAtEnd);
   atLiveEndRef.current = liveTimelineLinked && rangeAtEnd;
 
-  const handleTimelinePagination = useTimelinePagination(
-    mx,
-    timeline,
-    setTimeline,
-    PAGINATION_LIMIT
+  // Initialise the visible window on the last page of the chain.
+  const initialisedRef = useRef(false);
+  useEffect(() => {
+    if (initialisedRef.current) return;
+    if (eventsLength === 0) return;
+    initialisedRef.current = true;
+    setRange({ start: Math.max(eventsLength - PAGINATION_LIMIT, 0), end: eventsLength });
+  }, [eventsLength]);
+
+  // Keep the window pointing at the same items when pagination
+  // prepends older events, and extend it when new events arrive
+  // while the window already reached the end.
+  const prevChainRef = useRef<{
+    length: number;
+    firstId: string | undefined;
+    lastId: string | undefined;
+    focusedId: string | undefined;
+  }>({
+    length: 0,
+    firstId: undefined,
+    lastId: undefined,
+    focusedId: undefined,
+  });
+  useEffect(() => {
+    const firstId = items[0]?.eventId;
+    const lastId = items[items.length - 1]?.eventId;
+    const prev = prevChainRef.current;
+    const focusedId = timelineView.focusedEventId;
+    if (prev.length !== 0 && eventsLength !== prev.length && focusedId === prev.focusedId) {
+      const prepended =
+        prev.firstId !== undefined && firstId !== prev.firstId && lastId === prev.lastId;
+      if (prepended) {
+        const delta = eventsLength - prev.length;
+        setRange((r) => ({ start: r.start + delta, end: r.end + delta }));
+      } else if (range.end === prev.length) {
+        setRange((r) => ({ start: r.start, end: r.end + (eventsLength - prev.length) }));
+      }
+    }
+    prevChainRef.current = { length: eventsLength, firstId, lastId, focusedId };
+  }, [items, eventsLength, timelineView.focusedEventId, range.end]);
+
+  const handleTimelinePagination = useCallback(
+    async (backwards: boolean) => {
+      try {
+        if (backwards) {
+          await paginateCoreTimelineBackward(core, roomId, PAGINATION_LIMIT);
+        } else {
+          await paginateCoreTimelineForward(core, roomId, PAGINATION_LIMIT);
+        }
+      } catch {
+        // Keep the current window on pagination errors.
+      }
+    },
+    [core, roomId]
   );
 
   const getScrollElement = useCallback(() => scrollRef.current, []);
@@ -589,8 +397,8 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
     useVirtualPaginator({
       count: eventsLength,
       limit: PAGINATION_LIMIT,
-      range: timeline.range,
-      onRangeChange: useCallback((r) => setTimeline((cs) => ({ ...cs, range: r })), []),
+      range,
+      onRangeChange: setRange,
       getScrollElement,
       getItemElement: useCallback(
         (index: number) =>
@@ -601,77 +409,60 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
       onEnd: handleTimelinePagination,
     });
 
-  const loadEventTimeline = useEventTimelineLoader(
-    mx,
-    room,
-    useCallback(
-      (evtId, lTimelines, evtAbsIndex) => {
+  const loadEventTimeline = useCallback(
+    async (evtId: string) => {
+      try {
+        const index = await focusCoreEvent(core, roomId, evtId);
         if (!alive()) return;
-        const evLength = getTimelinesEventsCount(lTimelines);
-
+        const len = core.timeline.timeline(roomId).getSnapshot().value.items.length;
         setFocusItem({
-          index: evtAbsIndex,
+          index,
           scrollTo: true,
           highlight: evtId !== readUptoEventIdRef.current,
         });
-        setTimeline({
-          linkedTimelines: lTimelines,
-          range: {
-            start: Math.max(evtAbsIndex - PAGINATION_LIMIT, 0),
-            end: Math.min(evtAbsIndex + PAGINATION_LIMIT, evLength),
-          },
+        setRange({
+          start: Math.max(index - PAGINATION_LIMIT, 0),
+          end: Math.min(index + PAGINATION_LIMIT, len),
         });
-      },
-      [alive]
-    ),
-    useCallback(() => {
-      if (!alive()) return;
-      setTimeline(getInitialTimeline(room));
+      } catch {
+        if (!alive()) return;
+        clearCoreTimelineFocus(core, roomId);
+        scrollToBottomRef.current.count += 1;
+        scrollToBottomRef.current.smooth = false;
+      }
+    },
+    [alive, core, roomId]
+  );
+
+  // Live items arrive through the core timeline subscription.
+  // Mirror the old live-arrive behaviour: conditionally mark as read,
+  // track unread info, and scroll to the bottom while at the live end.
+  const lastItemIdRef = useRef<string | undefined>();
+  useEffect(() => {
+    const last = items[items.length - 1];
+    if (!last?.eventId || last.eventId === lastItemIdRef.current) return;
+    const isFirst = lastItemIdRef.current === undefined;
+    lastItemIdRef.current = last.eventId;
+    if (isFirst || !liveTimelineLinked) return;
+    const refreshUnreadInfo = () => {
+      const readUptoEventId = timelineView.readUpTo;
+      if (readUptoEventId) {
+        setUnreadInfo({ readUptoEventId, inLiveTimeline: true, scrollTo: false });
+      }
+    };
+    if (atBottomRef.current) {
+      if (document.hasFocus() && (!unreadInfo || last.sender === myUserId)) {
+        requestAnimationFrame(() => markAsRead(core, last.roomId, hideActivity));
+      }
+      if (!document.hasFocus() && !unreadInfo) {
+        refreshUnreadInfo();
+      }
       scrollToBottomRef.current.count += 1;
-      scrollToBottomRef.current.smooth = false;
-    }, [alive, room])
-  );
-
-  useLiveEventArrive(
-    room,
-    useCallback(
-      (mEvt: MatrixEvent) => {
-        // if user is at bottom of timeline
-        // keep paginating timeline and conditionally mark as read
-        // otherwise we update timeline without paginating
-        // so timeline can be updated with evt like: edits, reactions etc
-        if (atBottomRef.current) {
-          if (document.hasFocus() && (!unreadInfo || mEvt.getSender() === mx.getUserId())) {
-            // Check if the document is in focus (user is actively viewing the app),
-            // and either there are no unread messages or the latest message is from the current user.
-            // If either condition is met, trigger the markAsRead function to send a read receipt.
-            requestAnimationFrame(() => markAsRead(mx, mEvt.getRoomId()!, hideActivity));
-          }
-
-          if (!document.hasFocus() && !unreadInfo) {
-            setUnreadInfo(getRoomUnreadInfo(room));
-          }
-
-          scrollToBottomRef.current.count += 1;
-          scrollToBottomRef.current.smooth = true;
-
-          setTimeline((ct) => ({
-            ...ct,
-            range: {
-              start: ct.range.start + 1,
-              end: ct.range.end + 1,
-            },
-          }));
-          return;
-        }
-        setTimeline((ct) => ({ ...ct }));
-        if (!unreadInfo) {
-          setUnreadInfo(getRoomUnreadInfo(room));
-        }
-      },
-      [mx, room, unreadInfo, hideActivity]
-    )
-  );
+      scrollToBottomRef.current.smooth = true;
+    } else if (!unreadInfo) {
+      refreshUnreadInfo();
+    }
+  }, [core, items, liveTimelineLinked, myUserId, hideActivity, unreadInfo, timelineView.readUpTo]);
 
   const handleOpenEvent = useCallback(
     async (
@@ -679,11 +470,9 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
       highlight = true,
       onScroll: ((scrolled: boolean) => void) | undefined = undefined
     ) => {
-      const evtTimeline = getEventTimeline(room, evtId);
-      const absoluteIndex =
-        evtTimeline && getEventIdAbsoluteIndex(timeline.linkedTimelines, evtTimeline, evtId);
+      const absoluteIndex = items.findIndex((timelineItem) => timelineItem.eventId === evtId);
 
-      if (typeof absoluteIndex === 'number') {
+      if (absoluteIndex >= 0) {
         const scrolled = scrollToItem(absoluteIndex, {
           behavior: 'smooth',
           align: 'center',
@@ -696,20 +485,11 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
           highlight,
         });
       } else {
-        setTimeline(getEmptyTimeline());
-        loadEventTimeline(evtId);
+        setRange({ start: 0, end: 0 });
+        await loadEventTimeline(evtId);
       }
     },
-    [room, timeline, scrollToItem, loadEventTimeline]
-  );
-
-  useLiveTimelineRefresh(
-    room,
-    useCallback(() => {
-      if (liveTimelineLinked) {
-        setTimeline(getInitialTimeline(room));
-      }
-    }, [room, liveTimelineLinked])
+    [items, scrollToItem, loadEventTimeline]
   );
 
   // Stay at bottom when room editor resize
@@ -738,15 +518,14 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
   const tryAutoMarkAsRead = useCallback(() => {
     const readUptoEventId = readUptoEventIdRef.current;
     if (!readUptoEventId) {
-      requestAnimationFrame(() => markAsRead(mx, room.roomId, hideActivity));
+      requestAnimationFrame(() => markAsRead(core, roomId, hideActivity));
       return;
     }
-    const evtTimeline = getEventTimeline(room, readUptoEventId);
-    const latestTimeline = evtTimeline && getFirstLinkedTimeline(evtTimeline, Direction.Forward);
-    if (latestTimeline === room.getLiveTimeline()) {
-      requestAnimationFrame(() => markAsRead(mx, room.roomId, hideActivity));
+    const inCurrentChain = items.some((timelineItem) => timelineItem.eventId === readUptoEventId);
+    if (inCurrentChain && liveTimelineLinked) {
+      requestAnimationFrame(() => markAsRead(core, roomId, hideActivity));
     }
-  }, [mx, room, hideActivity]);
+  }, [core, items, liveTimelineLinked, roomId, hideActivity]);
 
   const debounceSetAtBottom = useDebounce(
     useCallback((entry: IntersectionObserverEntry) => {
@@ -812,22 +591,22 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
           document.activeElement?.getAttribute('data-editable-name') === 'RoomInput' &&
           isEmptyEditor(editor)
         ) {
-          const editableEvt = getLatestEditableEvt(room.getLiveTimeline(), (mEvt) =>
-            canEditEvent(mx, mEvt)
-          );
-          const editableEvtId = editableEvt?.getId();
+          const editableItem = [...items]
+            .reverse()
+            .find((timelineItem) => isEditableItem(timelineItem, myUserId));
+          const editableEvtId = editableItem?.eventId;
           if (!editableEvtId) return;
           setEditId(editableEvtId);
           evt.preventDefault();
         }
       },
-      [mx, room, editor]
+      [items, myUserId, editor]
     )
   );
 
   useEffect(() => {
     if (eventId) {
-      setTimeline(getEmptyTimeline());
+      setRange({ start: 0, end: 0 });
       loadEventTimeline(eventId);
     }
   }, [eventId, loadEventTimeline]);
@@ -845,11 +624,10 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
   useLayoutEffect(() => {
     const { readUptoEventId, inLiveTimeline, scrollTo } = unreadInfo ?? {};
     if (readUptoEventId && inLiveTimeline && scrollTo) {
-      const linkedTimelines = getLinkedTimelines(getLiveTimeline(room));
-      const evtTimeline = getEventTimeline(room, readUptoEventId);
-      const absoluteIndex =
-        evtTimeline && getEventIdAbsoluteIndex(linkedTimelines, evtTimeline, readUptoEventId);
-      if (absoluteIndex) {
+      const absoluteIndex = items.findIndex(
+        (timelineItem) => timelineItem.eventId === readUptoEventId
+      );
+      if (absoluteIndex >= 0) {
         scrollToItem(absoluteIndex, {
           behavior: 'instant',
           align: 'start',
@@ -857,7 +635,7 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
         });
       }
     }
-  }, [room, unreadInfo, scrollToItem]);
+  }, [items, unreadInfo, scrollToItem]);
 
   // scroll to focused message
   useLayoutEffect(() => {
@@ -913,22 +691,22 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
 
   const handleJumpToLatest = () => {
     if (eventId) {
-      navigateRoom(room.roomId, undefined, { replace: true });
+      navigateRoom(roomId, undefined, { replace: true });
     }
-    setTimeline(getInitialTimeline(room));
+    clearCoreTimelineFocus(core, roomId);
     scrollToBottomRef.current.count += 1;
     scrollToBottomRef.current.smooth = false;
   };
 
   const handleJumpToUnread = () => {
     if (unreadInfo?.readUptoEventId) {
-      setTimeline(getEmptyTimeline());
+      setRange({ start: 0, end: 0 });
       loadEventTimeline(unreadInfo.readUptoEventId);
     }
   };
 
   const handleMarkAsRead = () => {
-    markAsRead(mx, room.roomId, hideActivity);
+    markAsRead(core, roomId, hideActivity);
   };
 
   const handleOpenReply: MouseEventHandler = useCallback(
@@ -949,14 +727,9 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
         console.warn('Button should have "data-user-id" attribute!');
         return;
       }
-      openUserRoomProfile(
-        room.roomId,
-        space?.roomId,
-        userId,
-        evt.currentTarget.getBoundingClientRect()
-      );
+      openUserRoomProfile(roomId, space?.roomId, userId, evt.currentTarget.getBoundingClientRect());
     },
-    [room, space, openUserRoomProfile]
+    [roomId, space, openUserRoomProfile]
   );
   const handleUsernameClick: MouseEventHandler<HTMLButtonElement> = useCallback(
     (evt) => {
@@ -966,18 +739,15 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
         console.warn('Button should have "data-user-id" attribute!');
         return;
       }
-      const name = getMemberDisplayName(room, userId) ?? getMxIdLocalPart(userId) ?? userId;
+      const name =
+        getMemberDisplayNameFromMembers(roomMembers, userId) ?? getMxIdLocalPart(userId) ?? userId;
       editor.insertNode(
-        createMentionElement(
-          userId,
-          name.startsWith('@') ? name : `@${name}`,
-          userId === mx.getUserId()
-        )
+        createMentionElement(userId, name.startsWith('@') ? name : `@${name}`, userId === myUserId)
       );
       ReactEditor.focus(editor);
       moveCursor(editor);
     },
-    [mx, room, editor]
+    [myUserId, roomMembers, editor]
   );
 
   const handleReplyClick: MouseEventHandler<HTMLButtonElement> = useCallback(
@@ -987,52 +757,47 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
         console.warn('Button should have "data-event-id" attribute!');
         return;
       }
-      const replyEvt = room.findEventById(replyId);
-      if (!replyEvt) return;
-      const editedReply = getEditedEvent(replyId, replyEvt, room.getUnfilteredTimelineSet());
-      const content: IContent = editedReply?.getContent()['m.new_content'] ?? replyEvt.getContent();
-      const { body, formatted_body: formattedBody } = content;
-      const { 'm.relates_to': relation } = startThread
-        ? { 'm.relates_to': { rel_type: 'm.thread', event_id: replyId } }
-        : replyEvt.getWireContent();
-      const senderId = replyEvt.getSender();
-      if (senderId && typeof body === 'string') {
+      const applyDraft = (item: TimelineItem | null) => {
+        if (!item || (item.kind !== 'message' && item.kind !== 'sticker')) return;
+        const { body } = item.content;
+        if (typeof body !== 'string') return;
+        const formattedBody = item.kind === 'message' ? item.content.formattedBody : undefined;
         setReplyDraft({
-          userId: senderId,
+          userId: item.sender,
           eventId: replyId,
           body,
           formattedBody,
-          relation,
+          relation: startThread ? { rel_type: 'm.thread', event_id: replyId } : undefined,
         });
         setTimeout(() => ReactEditor.focus(editor), 100);
+      };
+      const localItem = timelineView.items.find((entry) => entry.eventId === replyId);
+      if (localItem) {
+        applyDraft(localItem);
+        return;
       }
+      core.timeline.event(roomId, replyId).then((result) => {
+        if (result.ok) applyDraft(result.value);
+      });
     },
-    [room, setReplyDraft, editor]
+    [core, roomId, setReplyDraft, editor, timelineView.items]
   );
 
   const handleReactionToggle = useCallback(
     (targetEventId: string, key: string, shortcode?: string) => {
-      const relations = getEventReactions(room.getUnfilteredTimelineSet(), targetEventId);
-      const allReactions = relations?.getSortedAnnotationsByKey() ?? [];
-      const [, reactionsSet] = allReactions.find(([k]) => k === key) ?? [];
-      const reactions = reactionsSet ? Array.from(reactionsSet) : [];
-      const myReaction = reactions.find(factoryEventSentBy(mx.getUserId()!));
-
-      if (myReaction && !!myReaction?.isRelation()) {
-        mx.redactEvent(room.roomId, myReaction.getId()!);
-        return;
-      }
-      const rShortcode =
-        shortcode ||
-        (reactions.find(eventWithShortcode)?.getContent().shortcode as string | undefined);
-      sendEventSafely(
-        mx,
-        room.roomId,
-        MessageEvent.Reaction as any,
-        getReactionContent(targetEventId, key, rShortcode)
+      const target = items.find((entry) => entry.eventId === targetEventId);
+      toggleReaction(
+        core,
+        roomId,
+        targetEventId,
+        key,
+        shortcode,
+        target?.reactions,
+        myUserId,
+        notifySendError
       );
     },
-    [mx, room]
+    [core, myUserId, roomId, items]
   );
   const handleEdit = useCallback(
     (editEvtId?: string) => {
@@ -1047,101 +812,264 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
   );
   const { t } = useTranslation();
 
-  const renderMatrixEvent = useMatrixEventRenderer<
-    [string, MatrixEvent, number, EventTimelineSet, boolean]
-  >(
-    {
-      [MessageEvent.RoomMessage]: (mEventId, mEvent, item, timelineSet, collapse) => {
-        const reactionRelations = getEventReactions(timelineSet, mEventId);
-        const reactions = reactionRelations && reactionRelations.getSortedAnnotationsByKey();
-        const hasReactions = reactions && reactions.length > 0;
-        const { replyEventId, threadRootId } = mEvent;
-        const highlighted = focusItem?.index === item && focusItem.highlight;
+  type TimelineRenderer = (
+    timelineItem: TimelineItem,
+    item: number,
+    collapse: boolean
+  ) => ReactNode;
 
-        const editedEvent = getEditedEvent(mEventId, mEvent, timelineSet);
-        const showEditedInline = !!editedEvent && messageLayout !== MessageLayout.Bubble;
-        const getContent = (() =>
-          editedEvent?.getContent()['m.new_content'] ?? mEvent.getContent()) as GetContentCallback;
+  const timelineContent = (item: TimelineItem): Record<string, unknown> => {
+    if (item.kind === 'message') return item.content.raw as Record<string, unknown>;
+    if (item.kind === 'unsupported') return item.content as Record<string, unknown>;
+    if (item.kind === 'sticker') return item.content as Record<string, unknown>;
+    if (item.kind === 'state') return item.content as Record<string, unknown>;
+    if (item.kind === 'encrypted') return item.content as Record<string, unknown>;
+    return {};
+  };
 
-        const senderId = mEvent.getSender() ?? '';
-        const senderDisplayName =
-          getMemberDisplayName(room, senderId) ?? getMxIdLocalPart(senderId) ?? senderId;
+  const redactionReason = (item: TimelineItem): string | undefined =>
+    item.kind === 'redacted' ? item.redactionReason : undefined;
 
-        const dsBotMxid = dsTaskBotSettings.botMxid;
-        const parsedBotContent =
-          dsTaskBotSettings.cardsEnabled && dsBotMxid !== '' && senderId === dsBotMxid
-            ? parseBotMessage(mEvent, dsBotMxid)
-            : null;
+  const decryptionFailureCode = (item: TimelineItem): DecryptionFailureCode | null =>
+    item.kind === 'encrypted' ? item.failureCode ?? null : null;
 
-        return (
-          <Message
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            messageSpacing={messageSpacing}
-            messageLayout={messageLayout}
-            collapse={collapse}
-            highlight={highlighted}
-            edit={editId === mEventId}
-            edited={!!editedEvent}
-            canDelete={canRedact || (canDeleteOwn && mEvent.getSender() === mx.getUserId())}
-            canSendReaction={canSendReaction}
-            canPinEvent={canPinEvent}
-            imagePackRooms={imagePackRooms}
-            relations={hasReactions ? reactionRelations : undefined}
-            onUserClick={handleUserClick}
-            onUsernameClick={handleUsernameClick}
-            onReplyClick={handleReplyClick}
-            onReactionToggle={handleReactionToggle}
-            onEditId={handleEdit}
-            reply={
-              replyEventId && (
-                <Reply
-                  room={room}
-                  timelineSet={timelineSet}
-                  replyEventId={replyEventId}
-                  threadRootId={threadRootId}
-                  onClick={handleOpenReply}
-                  getMemberPowerTag={getMemberPowerTag}
-                  accessibleTagColors={accessiblePowerTagColors}
-                  legacyUsernameColor={legacyUsernameColor || direct}
-                />
-              )
+  const typeToRenderer: Record<string, TimelineRenderer> = {
+    [MessageEvent.RoomMessage]: (timelineItem, item, collapse) => {
+      const replyEventId = timelineItem.kind === 'message' ? timelineItem.replyTo : undefined;
+      const threadRootId = timelineItem.kind === 'message' ? timelineItem.threadRoot : undefined;
+      const highlighted = focusItem?.index === item && focusItem.highlight;
+
+      const itemContent = timelineItem.kind === 'message' ? timelineItem.content : undefined;
+      const showEditedInline =
+        timelineItem.kind === 'message' &&
+        timelineItem.edited === true &&
+        messageLayout !== MessageLayout.Bubble;
+      const getContent = (() =>
+        itemContent?.raw ?? timelineContent(timelineItem)) as GetContentCallback;
+
+      const senderId = timelineItem.sender;
+      const senderDisplayName =
+        getMemberDisplayNameFromMembers(roomMembers, senderId) ??
+        getMxIdLocalPart(senderId) ??
+        senderId;
+
+      const dsBotMxid = dsTaskBotSettings.botMxid;
+      const parsedBotContent =
+        dsTaskBotSettings.cardsEnabled &&
+        dsBotMxid !== '' &&
+        senderId === dsBotMxid &&
+        timelineItem.kind === 'message'
+          ? parseBotMessage(timelineItem, dsBotMxid)
+          : null;
+
+      return (
+        <Message
+          key={timelineItem.eventId}
+          data-message-item={item}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          senderDisplayName={senderDisplayName}
+          senderAvatarMxc={getMemberAvatarMxcFromMembers(roomMembers, senderId)}
+          timelineItem={timelineItem}
+          messageSpacing={messageSpacing}
+          messageLayout={messageLayout}
+          collapse={collapse}
+          highlight={highlighted}
+          edit={editId === timelineItem.eventId}
+          edited={timelineItem.kind === 'message' && timelineItem.edited === true}
+          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === myUserId)}
+          canSendReaction={canSendReaction}
+          canPinEvent={canPinEvent}
+          imagePackRooms={imagePackRooms}
+          reactionCounts={itemReactions(timelineItem)}
+          onUserClick={handleUserClick}
+          onUsernameClick={handleUsernameClick}
+          onReplyClick={handleReplyClick}
+          onReactionToggle={handleReactionToggle}
+          onEditId={handleEdit}
+          reply={
+            replyEventId && (
+              <Reply
+                roomId={roomId}
+                replyEventId={replyEventId}
+                replyItem={items.find((entry) => entry.eventId === replyEventId)}
+                threadRootId={threadRootId}
+                onClick={handleOpenReply}
+                getMemberPowerTag={getMemberPowerTag}
+                accessibleTagColors={accessiblePowerTagColors}
+                legacyUsernameColor={legacyUsernameColor || direct}
+              />
+            )
+          }
+          reactions={
+            (itemReactions(timelineItem)?.length ?? 0) > 0 && (
+              <Reactions
+                style={{ marginTop: config.space.S200 }}
+                roomId={roomId}
+                reactions={itemReactions(timelineItem) ?? []}
+                mEventId={timelineItem.eventId}
+                canSendReaction={canSendReaction}
+                onReactionToggle={handleReactionToggle}
+              />
+            )
+          }
+          hideReadReceipts={hideActivity}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
+          showDeveloperTools={showDeveloperTools}
+          memberPowerTag={getMemberPowerTag(senderId)}
+          accessibleTagColors={accessiblePowerTagColors}
+          legacyUsernameColor={legacyUsernameColor || direct}
+          hour24Clock={hour24Clock}
+          dateFormatString={dateFormatString}
+        >
+          {(() => {
+            if (timelineItem.kind === 'redacted') {
+              return <RedactedContent reason={redactionReason(timelineItem)} />;
             }
-            reactions={
-              reactionRelations && (
-                <Reactions
-                  style={{ marginTop: config.space.S200 }}
-                  room={room}
-                  relations={reactionRelations}
-                  mEventId={mEventId}
-                  canSendReaction={canSendReaction}
-                  onReactionToggle={handleReactionToggle}
+            const messageContent = (
+              <RenderMessageContent
+                displayName={senderDisplayName}
+                msgType={itemContent?.msgtype ?? ''}
+                ts={timelineItem.timestamp}
+                edited={showEditedInline}
+                getContent={getContent}
+                mediaAutoLoad={mediaAutoLoad}
+                urlPreview={showUrlPreview}
+                htmlReactParserOptions={htmlReactParserOptions}
+                linkifyOpts={linkifyOpts}
+                outlineAttachment={messageLayout === MessageLayout.Bubble}
+              />
+            );
+
+            if (parsedBotContent && myUserId) {
+              const botCards = (
+                <DsTaskBotCards
+                  parsed={parsedBotContent}
+                  core={core}
+                  roomId={roomId}
+                  myUserId={myUserId ?? ''}
+                  botMxid={dsBotMxid}
+                  dm={direct}
+                  eventId={timelineItem.eventId}
                 />
-              )
-            }
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-            memberPowerTag={getMemberPowerTag(senderId)}
-            accessibleTagColors={accessiblePowerTagColors}
-            legacyUsernameColor={legacyUsernameColor || direct}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          >
-            {(() => {
-              if (mEvent.isRedacted()) {
+              );
+              if (parsedBotContent.origin === 'envelope' && parsedBotContent.kind === 'file') {
                 return (
-                  <RedactedContent reason={mEvent.getUnsigned().redacted_because?.content.reason} />
+                  <Box direction="Column" gap="200">
+                    {botCards}
+                    {messageContent}
+                  </Box>
                 );
               }
-              const messageContent = (
+              return botCards;
+            }
+            return messageContent;
+          })()}
+        </Message>
+      );
+    },
+    [MessageEvent.RoomMessageEncrypted]: (timelineItem, item, collapse) => {
+      const replyEventId = timelineItem.kind === 'message' ? timelineItem.replyTo : undefined;
+      const threadRootId = timelineItem.kind === 'message' ? timelineItem.threadRoot : undefined;
+      const highlighted = focusItem?.index === item && focusItem.highlight;
+      const showEditedInline =
+        timelineItem.kind === 'message' &&
+        timelineItem.edited === true &&
+        messageLayout !== MessageLayout.Bubble;
+
+      return (
+        <Message
+          key={timelineItem.eventId}
+          data-message-item={item}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          senderDisplayName={
+            getMemberDisplayNameFromMembers(roomMembers, timelineItem.sender) ??
+            getMxIdLocalPart(timelineItem.sender) ??
+            timelineItem.sender
+          }
+          senderAvatarMxc={getMemberAvatarMxcFromMembers(roomMembers, timelineItem.sender)}
+          timelineItem={timelineItem}
+          messageSpacing={messageSpacing}
+          messageLayout={messageLayout}
+          collapse={collapse}
+          highlight={highlighted}
+          edit={editId === timelineItem.eventId}
+          edited={timelineItem.kind === 'message' && timelineItem.edited === true}
+          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === myUserId)}
+          canSendReaction={canSendReaction}
+          canPinEvent={canPinEvent}
+          imagePackRooms={imagePackRooms}
+          reactionCounts={itemReactions(timelineItem)}
+          onUserClick={handleUserClick}
+          onUsernameClick={handleUsernameClick}
+          onReplyClick={handleReplyClick}
+          onReactionToggle={handleReactionToggle}
+          onEditId={handleEdit}
+          reply={
+            replyEventId && (
+              <Reply
+                roomId={roomId}
+                replyEventId={replyEventId}
+                replyItem={items.find((entry) => entry.eventId === replyEventId)}
+                threadRootId={threadRootId}
+                onClick={handleOpenReply}
+                getMemberPowerTag={getMemberPowerTag}
+                accessibleTagColors={accessiblePowerTagColors}
+                legacyUsernameColor={legacyUsernameColor || direct}
+              />
+            )
+          }
+          reactions={
+            (itemReactions(timelineItem)?.length ?? 0) > 0 && (
+              <Reactions
+                style={{ marginTop: config.space.S200 }}
+                roomId={roomId}
+                reactions={itemReactions(timelineItem) ?? []}
+                mEventId={timelineItem.eventId}
+                canSendReaction={canSendReaction}
+                onReactionToggle={handleReactionToggle}
+              />
+            )
+          }
+          hideReadReceipts={hideActivity}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
+          showDeveloperTools={showDeveloperTools}
+          memberPowerTag={getMemberPowerTag(timelineItem.sender)}
+          accessibleTagColors={accessiblePowerTagColors}
+          legacyUsernameColor={legacyUsernameColor || direct}
+          hour24Clock={hour24Clock}
+          dateFormatString={dateFormatString}
+        >
+          {(() => {
+            if (timelineItem.kind === 'redacted') return <RedactedContent />;
+            if (timelineItem.kind === 'sticker')
+              return (
+                <MSticker
+                  content={timelineItem.content as unknown as IImageContent}
+                  renderImageContent={(props) => (
+                    <ImageContent
+                      {...props}
+                      autoPlay={mediaAutoLoad}
+                      renderImage={(p) => <Image {...p} loading="lazy" />}
+                      renderViewer={(p) => <ImageViewer {...p} />}
+                    />
+                  )}
+                />
+              );
+            if (timelineItem.kind === 'message') {
+              const getContent = (() => timelineItem.content.raw) as GetContentCallback;
+
+              const senderId = timelineItem.sender;
+              const senderDisplayName =
+                getMemberDisplayNameFromMembers(roomMembers, senderId) ??
+                getMxIdLocalPart(senderId) ??
+                senderId;
+              return (
                 <RenderMessageContent
                   displayName={senderDisplayName}
-                  msgType={mEvent.getContent().msgtype ?? ''}
-                  ts={mEvent.getTs()}
+                  msgType={timelineItem.content.msgtype}
+                  ts={timelineItem.timestamp}
                   edited={showEditedInline}
                   getContent={getContent}
                   mediaAutoLoad={mediaAutoLoad}
@@ -1149,468 +1077,115 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
                   htmlReactParserOptions={htmlReactParserOptions}
                   linkifyOpts={linkifyOpts}
                   outlineAttachment={messageLayout === MessageLayout.Bubble}
+                  decryptionFailureReason={decryptionFailureCode(timelineItem)}
+                  onRequestKey={() => requestRoomKey(core, roomId, timelineItem.eventId ?? '')}
+                  onVerifyDevice={() => openSettingsPage(SettingsPages.DevicesPage)}
+                  onRestoreBackup={() => openSettingsPage(SettingsPages.DevicesPage)}
                 />
               );
-
-              if (parsedBotContent && mx.getUserId()) {
-                const botCards = (
-                  <DsTaskBotCards
-                    parsed={parsedBotContent}
-                    mx={mx}
-                    roomId={room.roomId}
-                    myUserId={mx.getUserId() ?? ''}
-                    botMxid={dsBotMxid}
-                    dm={direct}
-                    eventId={mEventId}
-                  />
-                );
-                if (parsedBotContent.origin === 'envelope' && parsedBotContent.kind === 'file') {
-                  return (
-                    <Box direction="Column" gap="200">
-                      {botCards}
-                      {messageContent}
-                    </Box>
-                  );
-                }
-                return botCards;
-              }
-              return messageContent;
-            })()}
-          </Message>
-        );
-      },
-      [MessageEvent.RoomMessageEncrypted]: (mEventId, mEvent, item, timelineSet, collapse) => {
-        const reactionRelations = getEventReactions(timelineSet, mEventId);
-        const reactions = reactionRelations && reactionRelations.getSortedAnnotationsByKey();
-        const hasReactions = reactions && reactions.length > 0;
-        const { replyEventId, threadRootId } = mEvent;
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-        const editedEvent = getEditedEvent(mEventId, mEvent, timelineSet);
-        const showEditedInline = !!editedEvent && messageLayout !== MessageLayout.Bubble;
-
-        return (
-          <Message
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            messageSpacing={messageSpacing}
-            messageLayout={messageLayout}
-            collapse={collapse}
-            highlight={highlighted}
-            edit={editId === mEventId}
-            edited={!!editedEvent}
-            canDelete={canRedact || (canDeleteOwn && mEvent.getSender() === mx.getUserId())}
-            canSendReaction={canSendReaction}
-            canPinEvent={canPinEvent}
-            imagePackRooms={imagePackRooms}
-            relations={hasReactions ? reactionRelations : undefined}
-            onUserClick={handleUserClick}
-            onUsernameClick={handleUsernameClick}
-            onReplyClick={handleReplyClick}
-            onReactionToggle={handleReactionToggle}
-            onEditId={handleEdit}
-            reply={
-              replyEventId && (
-                <Reply
-                  room={room}
-                  timelineSet={timelineSet}
-                  replyEventId={replyEventId}
-                  threadRootId={threadRootId}
-                  onClick={handleOpenReply}
-                  getMemberPowerTag={getMemberPowerTag}
-                  accessibleTagColors={accessiblePowerTagColors}
-                  legacyUsernameColor={legacyUsernameColor || direct}
-                />
-              )
             }
-            reactions={
-              reactionRelations && (
-                <Reactions
-                  style={{ marginTop: config.space.S200 }}
-                  room={room}
-                  relations={reactionRelations}
-                  mEventId={mEventId}
-                  canSendReaction={canSendReaction}
-                  onReactionToggle={handleReactionToggle}
-                />
-              )
-            }
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-            memberPowerTag={getMemberPowerTag(mEvent.getSender() ?? '')}
-            accessibleTagColors={accessiblePowerTagColors}
-            legacyUsernameColor={legacyUsernameColor || direct}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          >
-            <EncryptedContent mEvent={mEvent}>
-              {() => {
-                if (mEvent.isRedacted()) return <RedactedContent />;
-                if (mEvent.getType() === MessageEvent.Sticker)
-                  return (
-                    <MSticker
-                      content={mEvent.getContent()}
-                      renderImageContent={(props) => (
-                        <ImageContent
-                          {...props}
-                          autoPlay={mediaAutoLoad}
-                          renderImage={(p) => <Image {...p} loading="lazy" />}
-                          renderViewer={(p) => <ImageViewer {...p} />}
-                        />
-                      )}
-                    />
-                  );
-                if (mEvent.getType() === MessageEvent.RoomMessage) {
-                  const getContent = (() =>
-                    editedEvent?.getContent()['m.new_content'] ??
-                    mEvent.getContent()) as GetContentCallback;
+            if (timelineItem.kind === 'encrypted')
+              return (
+                <Text>
+                  <MessageNotDecryptedContent />
+                </Text>
+              );
+            return (
+              <Text>
+                <MessageUnsupportedContent />
+              </Text>
+            );
+          })()}
+        </Message>
+      );
+    },
+    [MessageEvent.Sticker]: (timelineItem, item, collapse) => {
+      const highlighted = focusItem?.index === item && focusItem.highlight;
 
-                  const senderId = mEvent.getSender() ?? '';
-                  const senderDisplayName =
-                    getMemberDisplayName(room, senderId) ?? getMxIdLocalPart(senderId) ?? senderId;
-                  return (
-                    <RenderMessageContent
-                      displayName={senderDisplayName}
-                      msgType={mEvent.getContent().msgtype ?? ''}
-                      ts={mEvent.getTs()}
-                      edited={showEditedInline}
-                      getContent={getContent}
-                      mediaAutoLoad={mediaAutoLoad}
-                      urlPreview={showUrlPreview}
-                      htmlReactParserOptions={htmlReactParserOptions}
-                      linkifyOpts={linkifyOpts}
-                      outlineAttachment={messageLayout === MessageLayout.Bubble}
-                      decryptionFailureReason={mEvent.decryptionFailureReason}
-                      onRequestKey={() => requestRoomKey(mx, mEvent)}
-                      onVerifyDevice={() => openSettingsPage(SettingsPages.DevicesPage)}
-                      onRestoreBackup={() => openSettingsPage(SettingsPages.DevicesPage)}
-                    />
-                  );
-                }
-                if (mEvent.getType() === MessageEvent.RoomMessageEncrypted)
-                  return (
-                    <Text>
-                      <MessageNotDecryptedContent />
-                    </Text>
-                  );
-                return (
-                  <Text>
-                    <MessageUnsupportedContent />
-                  </Text>
-                );
-              }}
-            </EncryptedContent>
-          </Message>
-        );
-      },
-      [MessageEvent.Sticker]: (mEventId, mEvent, item, timelineSet, collapse) => {
-        const reactionRelations = getEventReactions(timelineSet, mEventId);
-        const reactions = reactionRelations && reactionRelations.getSortedAnnotationsByKey();
-        const hasReactions = reactions && reactions.length > 0;
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-
-        return (
-          <Message
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            messageSpacing={messageSpacing}
-            messageLayout={messageLayout}
-            collapse={collapse}
-            highlight={highlighted}
-            canDelete={canRedact || (canDeleteOwn && mEvent.getSender() === mx.getUserId())}
-            canSendReaction={canSendReaction}
-            canPinEvent={canPinEvent}
-            imagePackRooms={imagePackRooms}
-            relations={hasReactions ? reactionRelations : undefined}
-            onUserClick={handleUserClick}
-            onUsernameClick={handleUsernameClick}
-            onReplyClick={handleReplyClick}
-            onReactionToggle={handleReactionToggle}
-            reactions={
-              reactionRelations && (
-                <Reactions
-                  style={{ marginTop: config.space.S200 }}
-                  room={room}
-                  relations={reactionRelations}
-                  mEventId={mEventId}
-                  canSendReaction={canSendReaction}
-                  onReactionToggle={handleReactionToggle}
-                />
-              )
-            }
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-            memberPowerTag={getMemberPowerTag(mEvent.getSender() ?? '')}
-            accessibleTagColors={accessiblePowerTagColors}
-            legacyUsernameColor={legacyUsernameColor || direct}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          >
-            {mEvent.isRedacted() ? (
-              <RedactedContent reason={mEvent.getUnsigned().redacted_because?.content.reason} />
-            ) : (
-              <MSticker
-                content={mEvent.getContent()}
-                renderImageContent={(props) => (
-                  <ImageContent
-                    {...props}
-                    autoPlay={mediaAutoLoad}
-                    renderImage={(p) => <Image {...p} loading="lazy" />}
-                    renderViewer={(p) => <ImageViewer {...p} />}
-                  />
-                )}
+      return (
+        <Message
+          key={timelineItem.eventId}
+          data-message-item={item}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          senderDisplayName={
+            getMemberDisplayNameFromMembers(roomMembers, timelineItem.sender) ??
+            getMxIdLocalPart(timelineItem.sender) ??
+            timelineItem.sender
+          }
+          senderAvatarMxc={getMemberAvatarMxcFromMembers(roomMembers, timelineItem.sender)}
+          timelineItem={timelineItem}
+          messageSpacing={messageSpacing}
+          messageLayout={messageLayout}
+          collapse={collapse}
+          highlight={highlighted}
+          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === myUserId)}
+          canSendReaction={canSendReaction}
+          canPinEvent={canPinEvent}
+          imagePackRooms={imagePackRooms}
+          reactionCounts={itemReactions(timelineItem)}
+          onUserClick={handleUserClick}
+          onUsernameClick={handleUsernameClick}
+          onReplyClick={handleReplyClick}
+          onReactionToggle={handleReactionToggle}
+          reactions={
+            (itemReactions(timelineItem)?.length ?? 0) > 0 && (
+              <Reactions
+                style={{ marginTop: config.space.S200 }}
+                roomId={roomId}
+                reactions={itemReactions(timelineItem) ?? []}
+                mEventId={timelineItem.eventId}
+                canSendReaction={canSendReaction}
+                onReactionToggle={handleReactionToggle}
               />
-            )}
-          </Message>
-        );
-      },
-      [StateEvent.RoomMember]: (mEventId, mEvent, item) => {
-        const membershipChanged = isMembershipChanged(mEvent);
-        if (membershipChanged && hideMembershipEvents) return null;
-        if (!membershipChanged && hideNickAvatarEvents) return null;
-
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-        const parsed = parseMemberEvent(mEvent);
-
-        const timeJSX = (
-          <Time
-            ts={mEvent.getTs()}
-            compact={messageLayout === MessageLayout.Compact}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          />
-        );
-
-        return (
-          <Event
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            highlight={highlighted}
-            messageSpacing={messageSpacing}
-            canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-          >
-            <EventContent
-              messageLayout={messageLayout}
-              time={timeJSX}
-              iconSrc={parsed.icon}
+            )
+          }
+          hideReadReceipts={hideActivity}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
+          showDeveloperTools={showDeveloperTools}
+          memberPowerTag={getMemberPowerTag(timelineItem.sender)}
+          accessibleTagColors={accessiblePowerTagColors}
+          legacyUsernameColor={legacyUsernameColor || direct}
+          hour24Clock={hour24Clock}
+          dateFormatString={dateFormatString}
+        >
+          {timelineItem.kind === 'redacted' ? (
+            <RedactedContent reason={redactionReason(timelineItem)} />
+          ) : (
+            <MSticker
               content={
-                <Box grow="Yes" direction="Column">
-                  <Text size="T300" priority="300">
-                    {parsed.body}
-                  </Text>
-                </Box>
+                (timelineItem.kind === 'sticker'
+                  ? timelineItem.content
+                  : timelineContent(timelineItem)) as unknown as IImageContent
               }
+              renderImageContent={(props) => (
+                <ImageContent
+                  {...props}
+                  autoPlay={mediaAutoLoad}
+                  renderImage={(p) => <Image {...p} loading="lazy" />}
+                  renderViewer={(p) => <ImageViewer {...p} />}
+                />
+              )}
             />
-          </Event>
-        );
-      },
-      [StateEvent.RoomName]: (mEventId, mEvent, item) => {
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-        const senderId = mEvent.getSender() ?? '';
-        const senderName = getMemberDisplayName(room, senderId) || getMxIdLocalPart(senderId);
-
-        const timeJSX = (
-          <Time
-            ts={mEvent.getTs()}
-            compact={messageLayout === MessageLayout.Compact}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          />
-        );
-
-        return (
-          <Event
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            highlight={highlighted}
-            messageSpacing={messageSpacing}
-            canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-          >
-            <EventContent
-              messageLayout={messageLayout}
-              time={timeJSX}
-              iconSrc={Icons.Hash}
-              content={
-                <Box grow="Yes" direction="Column">
-                  <Text size="T300" priority="300">
-                    <b>{senderName}</b>
-                    {t('Organisms.RoomCommon.changed_room_name')}
-                  </Text>
-                </Box>
-              }
-            />
-          </Event>
-        );
-      },
-      [StateEvent.RoomTopic]: (mEventId, mEvent, item) => {
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-        const senderId = mEvent.getSender() ?? '';
-        const senderName = getMemberDisplayName(room, senderId) || getMxIdLocalPart(senderId);
-
-        const timeJSX = (
-          <Time
-            ts={mEvent.getTs()}
-            compact={messageLayout === MessageLayout.Compact}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          />
-        );
-
-        return (
-          <Event
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            highlight={highlighted}
-            messageSpacing={messageSpacing}
-            canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-          >
-            <EventContent
-              messageLayout={messageLayout}
-              time={timeJSX}
-              iconSrc={Icons.Hash}
-              content={
-                <Box grow="Yes" direction="Column">
-                  <Text size="T300" priority="300">
-                    <b>{senderName}</b>
-                    {' changed room topic'}
-                  </Text>
-                </Box>
-              }
-            />
-          </Event>
-        );
-      },
-      [StateEvent.RoomAvatar]: (mEventId, mEvent, item) => {
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-        const senderId = mEvent.getSender() ?? '';
-        const senderName = getMemberDisplayName(room, senderId) || getMxIdLocalPart(senderId);
-
-        const timeJSX = (
-          <Time
-            ts={mEvent.getTs()}
-            compact={messageLayout === MessageLayout.Compact}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          />
-        );
-
-        return (
-          <Event
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            highlight={highlighted}
-            messageSpacing={messageSpacing}
-            canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-          >
-            <EventContent
-              messageLayout={messageLayout}
-              time={timeJSX}
-              iconSrc={Icons.Hash}
-              content={
-                <Box grow="Yes" direction="Column">
-                  <Text size="T300" priority="300">
-                    <b>{senderName}</b>
-                    {' changed room avatar'}
-                  </Text>
-                </Box>
-              }
-            />
-          </Event>
-        );
-      },
-      [StateEvent.GroupCallMemberPrefix]: (mEventId, mEvent, item) => {
-        const highlighted = focusItem?.index === item && focusItem.highlight;
-        const senderId = mEvent.getSender() ?? '';
-        const senderName = getMemberDisplayName(room, senderId) || getMxIdLocalPart(senderId);
-
-        const content = mEvent.getContent();
-        const prevContent = mEvent.getPrevContent();
-
-        const callJoined = content.application;
-        if (callJoined && 'application' in prevContent) {
-          return null;
-        }
-
-        const timeJSX = (
-          <Time
-            ts={mEvent.getTs()}
-            compact={messageLayout === MessageLayout.Compact}
-            hour24Clock={hour24Clock}
-            dateFormatString={dateFormatString}
-          />
-        );
-
-        return (
-          <Event
-            key={mEvent.getId()}
-            data-message-item={item}
-            data-message-id={mEventId}
-            room={room}
-            mEvent={mEvent}
-            highlight={highlighted}
-            messageSpacing={messageSpacing}
-            canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
-            hideReadReceipts={hideActivity}
-            readReceiptUsers={getReadReceiptUsers(mEventId)}
-            showDeveloperTools={showDeveloperTools}
-          >
-            <EventContent
-              messageLayout={messageLayout}
-              time={timeJSX}
-              iconSrc={callJoined ? Icons.Phone : Icons.PhoneDown}
-              content={
-                <Box grow="Yes" direction="Column">
-                  <Text size="T300" priority="300">
-                    <b>{senderName}</b>
-                    {callJoined ? ' joined the call' : ' ended the call'}
-                  </Text>
-                </Box>
-              }
-            />
-          </Event>
-        );
-      },
+          )}
+        </Message>
+      );
     },
-    (mEventId, mEvent, item) => {
-      if (!showHiddenEvents) return null;
+    [StateEvent.RoomMember]: (timelineItem, item) => {
+      if (timelineItem.kind !== 'state') return null;
+      const membershipChanged = isMembershipContentChanged(
+        timelineItem.content,
+        timelineItem.prevContent ?? {}
+      );
+      if (membershipChanged && hideMembershipEvents) return null;
+      if (!membershipChanged && hideNickAvatarEvents) return null;
+
       const highlighted = focusItem?.index === item && focusItem.highlight;
-      const senderId = mEvent.getSender() ?? '';
-      const senderName = getMemberDisplayName(room, senderId) || getMxIdLocalPart(senderId);
+      const parsed = parseMemberEvent(timelineItem);
 
       const timeJSX = (
         <Time
-          ts={mEvent.getTs()}
+          ts={timelineItem.timestamp}
           compact={messageLayout === MessageLayout.Compact}
           hour24Clock={hour24Clock}
           dateFormatString={dateFormatString}
@@ -1619,29 +1194,26 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
 
       return (
         <Event
-          key={mEvent.getId()}
+          key={timelineItem.eventId}
           data-message-item={item}
-          data-message-id={mEventId}
-          room={room}
-          mEvent={mEvent}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
-          readReceiptUsers={getReadReceiptUsers(mEventId)}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
         >
           <EventContent
             messageLayout={messageLayout}
             time={timeJSX}
-            iconSrc={Icons.Code}
+            iconSrc={parsed.icon}
             content={
               <Box grow="Yes" direction="Column">
                 <Text size="T300" priority="300">
-                  <b>{senderName}</b>
-                  {' sent '}
-                  <code className={customHtmlCss.Code}>{mEvent.getType()}</code>
-                  {' state event'}
+                  {parsed.body}
                 </Text>
               </Box>
             }
@@ -1649,19 +1221,15 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
         </Event>
       );
     },
-    (mEventId, mEvent, item) => {
-      if (!showHiddenEvents) return null;
-      if (Object.keys(mEvent.getContent()).length === 0) return null;
-      if (mEvent.getRelation()) return null;
-      if (mEvent.isRedaction()) return null;
-
+    [StateEvent.RoomName]: (timelineItem, item) => {
       const highlighted = focusItem?.index === item && focusItem.highlight;
-      const senderId = mEvent.getSender() ?? '';
-      const senderName = getMemberDisplayName(room, senderId) || getMxIdLocalPart(senderId);
+      const senderId = timelineItem.sender;
+      const senderName =
+        getMemberDisplayNameFromMembers(roomMembers, senderId) || getMxIdLocalPart(senderId);
 
       const timeJSX = (
         <Time
-          ts={mEvent.getTs()}
+          ts={timelineItem.timestamp}
           compact={messageLayout === MessageLayout.Compact}
           hour24Clock={hour24Clock}
           dateFormatString={dateFormatString}
@@ -1670,54 +1238,304 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
 
       return (
         <Event
-          key={mEvent.getId()}
+          key={timelineItem.eventId}
           data-message-item={item}
-          data-message-id={mEventId}
-          room={room}
-          mEvent={mEvent}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || mEvent.getSender() === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
-          readReceiptUsers={getReadReceiptUsers(mEventId)}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
         >
           <EventContent
             messageLayout={messageLayout}
             time={timeJSX}
-            iconSrc={Icons.Code}
+            iconSrc={Icons.Hash}
             content={
               <Box grow="Yes" direction="Column">
                 <Text size="T300" priority="300">
                   <b>{senderName}</b>
-                  {' sent '}
-                  <code className={customHtmlCss.Code}>{mEvent.getType()}</code>
-                  {' event'}
+                  {t('Organisms.RoomCommon.changed_room_name')}
                 </Text>
               </Box>
             }
           />
         </Event>
       );
-    }
-  );
+    },
+    [StateEvent.RoomTopic]: (timelineItem, item) => {
+      const highlighted = focusItem?.index === item && focusItem.highlight;
+      const senderId = timelineItem.sender;
+      const senderName =
+        getMemberDisplayNameFromMembers(roomMembers, senderId) || getMxIdLocalPart(senderId);
 
-  let prevEvent: MatrixEvent | undefined;
+      const timeJSX = (
+        <Time
+          ts={timelineItem.timestamp}
+          compact={messageLayout === MessageLayout.Compact}
+          hour24Clock={hour24Clock}
+          dateFormatString={dateFormatString}
+        />
+      );
+
+      return (
+        <Event
+          key={timelineItem.eventId}
+          data-message-item={item}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          timelineItem={timelineItem}
+          highlight={highlighted}
+          messageSpacing={messageSpacing}
+          canDelete={canRedact || timelineItem.sender === myUserId}
+          hideReadReceipts={hideActivity}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
+          showDeveloperTools={showDeveloperTools}
+        >
+          <EventContent
+            messageLayout={messageLayout}
+            time={timeJSX}
+            iconSrc={Icons.Hash}
+            content={
+              <Box grow="Yes" direction="Column">
+                <Text size="T300" priority="300">
+                  <b>{senderName}</b>
+                  {' changed room topic'}
+                </Text>
+              </Box>
+            }
+          />
+        </Event>
+      );
+    },
+    [StateEvent.RoomAvatar]: (timelineItem, item) => {
+      const highlighted = focusItem?.index === item && focusItem.highlight;
+      const senderId = timelineItem.sender;
+      const senderName =
+        getMemberDisplayNameFromMembers(roomMembers, senderId) || getMxIdLocalPart(senderId);
+
+      const timeJSX = (
+        <Time
+          ts={timelineItem.timestamp}
+          compact={messageLayout === MessageLayout.Compact}
+          hour24Clock={hour24Clock}
+          dateFormatString={dateFormatString}
+        />
+      );
+
+      return (
+        <Event
+          key={timelineItem.eventId}
+          data-message-item={item}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          timelineItem={timelineItem}
+          highlight={highlighted}
+          messageSpacing={messageSpacing}
+          canDelete={canRedact || timelineItem.sender === myUserId}
+          hideReadReceipts={hideActivity}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
+          showDeveloperTools={showDeveloperTools}
+        >
+          <EventContent
+            messageLayout={messageLayout}
+            time={timeJSX}
+            iconSrc={Icons.Hash}
+            content={
+              <Box grow="Yes" direction="Column">
+                <Text size="T300" priority="300">
+                  <b>{senderName}</b>
+                  {' changed room avatar'}
+                </Text>
+              </Box>
+            }
+          />
+        </Event>
+      );
+    },
+    [StateEvent.GroupCallMemberPrefix]: (timelineItem, item) => {
+      const highlighted = focusItem?.index === item && focusItem.highlight;
+      const senderId = timelineItem.sender;
+      const senderName =
+        getMemberDisplayNameFromMembers(roomMembers, senderId) || getMxIdLocalPart(senderId);
+
+      const content = timelineItem.kind === 'state' ? timelineItem.content : {};
+      const prevContent = timelineItem.kind === 'state' ? timelineItem.prevContent ?? {} : {};
+
+      const callJoined = content.application;
+      if (callJoined && 'application' in prevContent) {
+        return null;
+      }
+
+      const timeJSX = (
+        <Time
+          ts={timelineItem.timestamp}
+          compact={messageLayout === MessageLayout.Compact}
+          hour24Clock={hour24Clock}
+          dateFormatString={dateFormatString}
+        />
+      );
+
+      return (
+        <Event
+          key={timelineItem.eventId}
+          data-message-item={item}
+          data-message-id={timelineItem.eventId}
+          roomId={roomId}
+          timelineItem={timelineItem}
+          highlight={highlighted}
+          messageSpacing={messageSpacing}
+          canDelete={canRedact || timelineItem.sender === myUserId}
+          hideReadReceipts={hideActivity}
+          readReceiptUsers={getReadReceiptUsers(timelineItem)}
+          showDeveloperTools={showDeveloperTools}
+        >
+          <EventContent
+            messageLayout={messageLayout}
+            time={timeJSX}
+            iconSrc={callJoined ? Icons.Phone : Icons.PhoneDown}
+            content={
+              <Box grow="Yes" direction="Column">
+                <Text size="T300" priority="300">
+                  <b>{senderName}</b>
+                  {callJoined ? ' joined the call' : ' ended the call'}
+                </Text>
+              </Box>
+            }
+          />
+        </Event>
+      );
+    },
+  };
+
+  const renderStateEvent: TimelineRenderer = (timelineItem, item) => {
+    if (!showHiddenEvents) return null;
+    const highlighted = focusItem?.index === item && focusItem.highlight;
+    const senderId = timelineItem.sender;
+    const senderName =
+      getMemberDisplayNameFromMembers(roomMembers, senderId) || getMxIdLocalPart(senderId);
+
+    const timeJSX = (
+      <Time
+        ts={timelineItem.timestamp}
+        compact={messageLayout === MessageLayout.Compact}
+        hour24Clock={hour24Clock}
+        dateFormatString={dateFormatString}
+      />
+    );
+
+    return (
+      <Event
+        key={timelineItem.eventId}
+        data-message-item={item}
+        data-message-id={timelineItem.eventId}
+        roomId={roomId}
+        timelineItem={timelineItem}
+        highlight={highlighted}
+        messageSpacing={messageSpacing}
+        canDelete={canRedact || timelineItem.sender === myUserId}
+        hideReadReceipts={hideActivity}
+        readReceiptUsers={getReadReceiptUsers(timelineItem)}
+        showDeveloperTools={showDeveloperTools}
+      >
+        <EventContent
+          messageLayout={messageLayout}
+          time={timeJSX}
+          iconSrc={Icons.Code}
+          content={
+            <Box grow="Yes" direction="Column">
+              <Text size="T300" priority="300">
+                <b>{senderName}</b>
+                {' sent '}
+                <code className={customHtmlCss.Code}>{timelineItem.eventType}</code>
+                {' state event'}
+              </Text>
+            </Box>
+          }
+        />
+      </Event>
+    );
+  };
+
+  const renderEvent: TimelineRenderer = (timelineItem, item) => {
+    if (!showHiddenEvents) return null;
+    if (Object.keys(timelineContent(timelineItem)).length === 0) return null;
+    if (timelineItem.relation) return null;
+    if (timelineItem.eventType === 'm.room.redaction') return null;
+
+    const highlighted = focusItem?.index === item && focusItem.highlight;
+    const senderId = timelineItem.sender;
+    const senderName =
+      getMemberDisplayNameFromMembers(roomMembers, senderId) || getMxIdLocalPart(senderId);
+
+    const timeJSX = (
+      <Time
+        ts={timelineItem.timestamp}
+        compact={messageLayout === MessageLayout.Compact}
+        hour24Clock={hour24Clock}
+        dateFormatString={dateFormatString}
+      />
+    );
+
+    return (
+      <Event
+        key={timelineItem.eventId}
+        data-message-item={item}
+        data-message-id={timelineItem.eventId}
+        roomId={roomId}
+        timelineItem={timelineItem}
+        highlight={highlighted}
+        messageSpacing={messageSpacing}
+        canDelete={canRedact || timelineItem.sender === myUserId}
+        hideReadReceipts={hideActivity}
+        readReceiptUsers={getReadReceiptUsers(timelineItem)}
+        showDeveloperTools={showDeveloperTools}
+      >
+        <EventContent
+          messageLayout={messageLayout}
+          time={timeJSX}
+          iconSrc={Icons.Code}
+          content={
+            <Box grow="Yes" direction="Column">
+              <Text size="T300" priority="300">
+                <b>{senderName}</b>
+                {' sent '}
+                <code className={customHtmlCss.Code}>{timelineItem.eventType}</code>
+                {' event'}
+              </Text>
+            </Box>
+          }
+        />
+      </Event>
+    );
+  };
+
+  const renderTimelineItem = (
+    timelineItem: TimelineItem,
+    item: number,
+    collapse: boolean
+  ): ReactNode => {
+    const eventType = itemTimelineType(timelineItem);
+    const renderer = typeToRenderer[eventType];
+    if (renderer) return renderer(timelineItem, item, collapse);
+    if (timelineItem.kind === 'state') return renderStateEvent(timelineItem, item, collapse);
+    return renderEvent(timelineItem, item, collapse);
+  };
+
+  let prevItem: TimelineItem | undefined;
   let isPrevRendered = false;
   let newDivider = false;
   let dayDivider = false;
   const eventRenderer = (item: number) => {
-    const [eventTimeline, baseIndex] = getTimelineAndBaseIndex(timeline.linkedTimelines, item);
-    if (!eventTimeline) return null;
-    const timelineSet = eventTimeline?.getTimelineSet();
-    const mEvent = getTimelineEvent(eventTimeline, getTimelineRelativeIndex(item, baseIndex));
-    const mEventId = mEvent?.getId();
+    const timelineItem = items[item];
+    if (!timelineItem) return null;
 
-    if (!mEvent || !mEventId) return null;
-
-    const eventSender = mEvent.getSender();
+    const eventSender = timelineItem.sender;
     if (
-      !isVisibleTimelineEvent(mEvent, {
+      !isVisibleTimelineItem(timelineItem, {
         hideMembershipEvents,
         hideNickAvatarEvents,
         showHiddenEvents,
@@ -1728,20 +1546,20 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
     }
 
     if (!newDivider && readUptoEventIdRef.current) {
-      newDivider = prevEvent?.getId() === readUptoEventIdRef.current;
+      newDivider = prevItem?.eventId === readUptoEventIdRef.current;
     }
     if (!dayDivider) {
-      dayDivider = prevEvent ? !inSameDay(prevEvent.getTs(), mEvent.getTs()) : false;
+      dayDivider = prevItem ? !inSameDay(prevItem.timestamp, timelineItem.timestamp) : false;
     }
 
     const collapsed =
       isPrevRendered &&
       !dayDivider &&
-      (!newDivider || eventSender === mx.getUserId()) &&
-      prevEvent !== undefined &&
-      prevEvent.getSender() === eventSender &&
-      prevEvent.getType() === mEvent.getType() &&
-      minuteDifference(prevEvent.getTs(), mEvent.getTs()) < 2;
+      (!newDivider || eventSender === myUserId) &&
+      prevItem !== undefined &&
+      prevItem.sender === eventSender &&
+      itemTimelineType(prevItem) === itemTimelineType(timelineItem) &&
+      minuteDifference(prevItem.timestamp, timelineItem.timestamp) < 2;
 
     const collapseBotCommand =
       botCollapseAllowed &&
@@ -1749,44 +1567,41 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
       dsTaskBotSettings.botMxid !== '' &&
       eventSender !== undefined &&
       eventSender !== dsTaskBotSettings.botMxid &&
-      isBotCommandMessage(mEvent, dsTaskBotSettings.botMxid);
+      isBotCommandMessage(timelineItem, dsTaskBotSettings.botMxid);
 
     const collapseBotReply =
       botCollapseAllowed &&
       dsTaskBotSettings.collapseCommandsEnabled &&
       dsTaskBotSettings.botMxid !== '' &&
-      isBotServiceReply(mEvent, dsTaskBotSettings.botMxid);
+      isBotServiceReply(timelineItem, dsTaskBotSettings.botMxid);
 
     let eventJSX: React.ReactNode;
     if (collapseBotCommand || collapseBotReply) {
-      const body = typeof mEvent.getContent().body === 'string' ? mEvent.getContent().body : '';
+      const body =
+        timelineItem.kind === 'message' && typeof timelineItem.content.body === 'string'
+          ? timelineItem.content.body
+          : '';
       const senderName = eventSender
-        ? getMemberDisplayName(room, eventSender) ?? getMxIdLocalPart(eventSender) ?? eventSender
+        ? getMemberDisplayNameFromMembers(roomMembers, eventSender) ??
+          getMxIdLocalPart(eventSender) ??
+          eventSender
         : '';
       eventJSX = (
         <CollapsedBotCommand
-          key={mEventId}
+          key={timelineItem.eventId}
           body={body}
           senderName={senderName}
           messageSpacing={messageSpacing}
         />
       );
     } else {
-      eventJSX = renderMatrixEvent(
-        mEvent.getType(),
-        typeof mEvent.getStateKey() === 'string',
-        mEventId,
-        mEvent,
-        item,
-        timelineSet,
-        collapsed
-      );
+      eventJSX = renderTimelineItem(timelineItem, item, collapsed);
     }
-    prevEvent = mEvent;
+    prevItem = timelineItem;
     isPrevRendered = !!eventJSX;
 
     const newDividerJSX =
-      newDivider && eventJSX && eventSender !== mx.getUserId() ? (
+      newDivider && eventJSX && eventSender !== myUserId ? (
         <MessageBase space={messageSpacing}>
           <TimelineDivider style={{ color: color.Success.Main }} variant="Inherit">
             <Badge as="span" size="500" variant="Success" fill="Solid" radii="300">
@@ -1803,9 +1618,9 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
             <Badge as="span" size="500" variant="Secondary" fill="None" radii="300">
               <Text size="L400">
                 {(() => {
-                  if (today(mEvent.getTs())) return 'Today';
-                  if (yesterday(mEvent.getTs())) return 'Yesterday';
-                  return timeDayMonthYear(mEvent.getTs());
+                  if (today(timelineItem.timestamp)) return 'Today';
+                  if (yesterday(timelineItem.timestamp)) return 'Yesterday';
+                  return timeDayMonthYear(timelineItem.timestamp);
                 })()}
               </Text>
             </Badge>
@@ -1818,7 +1633,7 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
       if (dayDividerJSX) dayDivider = false;
 
       return (
-        <React.Fragment key={mEventId}>
+        <React.Fragment key={timelineItem.eventId}>
           {newDividerJSX}
           {dayDividerJSX}
           {eventJSX}
@@ -1868,7 +1683,7 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
                 }`,
               }}
             >
-              <RoomIntro room={room} />
+              <RoomIntro room={{ roomId }} />
             </div>
           )}
           {(canPaginateBack || !rangeAtStart) &&

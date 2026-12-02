@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { RoomAccountDataEvents } from 'matrix-js-sdk';
+import type { JsonObject } from '@harrier/core';
 import {
   Box,
   Text,
@@ -20,7 +20,7 @@ import { SettingTile } from '../../../components/setting-tile';
 import { useSetting } from '../../../state/hooks/settings';
 import { settingsAtom } from '../../../state/settings';
 import { copyToClipboard } from '../../../utils/dom';
-import { useRoom } from '../../../hooks/useRoom';
+import { useRoomId } from '../../../hooks/useRoom';
 import { useRoomState } from '../../../hooks/useRoomState';
 import { StateEventEditor, StateEventInfo } from './StateEventEditor';
 import { SendRoomEvent } from './SendRoomEvent';
@@ -30,18 +30,18 @@ import {
   AccountDataEditor,
   AccountDataSubmitCallback,
 } from '../../../components/AccountDataEditor';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCore } from '../../../hooks/useCore';
 
 type DeveloperToolsProps = {
   requestClose: () => void;
 };
 export function DeveloperTools({ requestClose }: DeveloperToolsProps) {
   const [developerTools, setDeveloperTools] = useSetting(settingsAtom, 'developerTools');
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const core = useCore();
+  const roomId = useRoomId();
 
-  const roomState = useRoomState(room);
-  const accountData = useRoomAccountData(room);
+  const roomState = useRoomState({ roomId });
+  const accountData = useRoomAccountData({ roomId });
 
   const [expandState, setExpandState] = useState(false);
   const [expandStateType, setExpandStateType] = useState<string>();
@@ -59,13 +59,10 @@ export function DeveloperTools({ requestClose }: DeveloperToolsProps) {
 
   const submitAccountData: AccountDataSubmitCallback = useCallback(
     async (type, content) => {
-      await mx.setRoomAccountData(
-        room.roomId,
-        type as keyof RoomAccountDataEvents,
-        content as RoomAccountDataEvents[keyof RoomAccountDataEvents]
-      );
+      const result = await core.rooms.setAccountData(roomId, type, content as JsonObject);
+      if (!result.ok) throw result.error;
     },
-    [mx, room.roomId]
+    [core, roomId]
   );
 
   if (accountDataType !== undefined) {
@@ -135,10 +132,10 @@ export function DeveloperTools({ requestClose }: DeveloperToolsProps) {
                   >
                     <SettingTile
                       title="Room ID"
-                      description={`Copy room ID to clipboard. ("${room.roomId}")`}
+                      description={`Copy room ID to clipboard. ("${roomId}")`}
                       after={
                         <Button
-                          onClick={() => copyToClipboard(room.roomId ?? '<NO_ROOM_ID_FOUND>')}
+                          onClick={() => copyToClipboard(roomId ?? '<NO_ROOM_ID_FOUND>')}
                           variant="Secondary"
                           fill="Soft"
                           size="300"
@@ -253,7 +250,7 @@ export function DeveloperTools({ requestClose }: DeveloperToolsProps) {
                                         src={expanded ? Icons.ChevronBottom : Icons.ChevronRight}
                                       />
                                     }
-                                    after={<Text size="L400">{stateKeyToEvents.size}</Text>}
+                                    after={<Text size="L400">{stateKeyToEvents.length}</Text>}
                                   >
                                     <Box grow="Yes">
                                       <Text size="T200" truncate>
@@ -284,7 +281,8 @@ export function DeveloperTools({ requestClose }: DeveloperToolsProps) {
                                           </Text>
                                         </Box>
                                       </MenuItem>
-                                      {Array.from(stateKeyToEvents.keys())
+                                      {stateKeyToEvents
+                                        .map((entry) => entry.stateKey)
                                         .sort()
                                         .map((stateKey) => (
                                           <MenuItem

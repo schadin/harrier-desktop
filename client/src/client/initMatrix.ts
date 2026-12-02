@@ -1,81 +1,22 @@
-import {
-  createClient,
-  MatrixClient,
-  IndexedDBStore,
-  IndexedDBCryptoStore,
-  SetPresence,
-} from 'matrix-js-sdk';
+import type { HarrierCore } from '@harrier/core';
+import { createMatrixJsCoreFromSession, type MatrixJsSession } from '@harrier/core-matrix-js';
 
-import {
-  cryptoCallbacks,
-  loadSecretStorageKeys,
-  clearSecretStorageKeys,
-} from './secretStorageKeys';
 import { clearNavToActivePathStore } from '../app/state/navToActivePath';
 import { pushSessionToSW } from '../sw-session';
 
-type Session = {
-  baseUrl: string;
-  accessToken: string;
-  userId: string;
-  deviceId: string;
-};
+export const initClient = async (session: MatrixJsSession): Promise<HarrierCore> =>
+  createMatrixJsCoreFromSession(session);
 
-export const initClient = async (session: Session): Promise<MatrixClient> => {
-  await loadSecretStorageKeys();
-
-  const indexedDBStore = new IndexedDBStore({
-    indexedDB: global.indexedDB,
-    localStorage: global.localStorage,
-    dbName: 'web-sync-store',
-  });
-
-  const legacyCryptoStore = new IndexedDBCryptoStore(global.indexedDB, 'crypto-store');
-
-  const mx = createClient({
-    baseUrl: session.baseUrl,
-    accessToken: session.accessToken,
-    userId: session.userId,
-    store: indexedDBStore,
-    cryptoStore: legacyCryptoStore,
-    deviceId: session.deviceId,
-    timelineSupport: true,
-    cryptoCallbacks: cryptoCallbacks as any,
-    verificationMethods: ['m.sas.v1'],
-  });
-
-  await indexedDBStore.startup();
-  await mx.initRustCrypto();
-
-  mx.setMaxListeners(50);
-
-  return mx;
-};
-
-export const startClient = async (mx: MatrixClient) => {
-  mx.setSyncPresence(SetPresence.Online);
-  await mx.startClient({
-    lazyLoadMembers: true,
-  });
-};
-
-export const clearCacheAndReload = async (mx: MatrixClient) => {
-  mx.stopClient();
-  clearNavToActivePathStore(mx.getSafeUserId());
-  await mx.store.deleteAllData();
+export const clearCacheAndReload = async (core: HarrierCore) => {
+  const userId = core.auth.session.getSnapshot().value?.userId;
+  await core.auth.clearCache();
+  if (userId) clearNavToActivePathStore(userId);
   window.location.reload();
 };
 
-export const logoutClient = async (mx: MatrixClient) => {
+export const logoutClient = async (core: HarrierCore) => {
   pushSessionToSW();
-  mx.stopClient();
-  try {
-    await mx.logout();
-  } catch {
-    // ignore if failed to logout
-  }
-  await mx.clearStores();
-  clearSecretStorageKeys();
+  await core.auth.logout();
   window.localStorage.clear();
   window.location.reload();
 };

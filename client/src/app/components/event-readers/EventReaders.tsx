@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import classNames from 'classnames';
+import type { MemberView } from '@harrier/core';
 import {
   Avatar,
   Box,
@@ -13,33 +14,59 @@ import {
   as,
   config,
 } from 'folds';
-import { Room } from 'matrix-js-sdk';
 import { useRoomEventReaders } from '../../hooks/useRoomEventReaders';
-import { getMemberDisplayName } from '../../utils/room';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
 import { getMxIdLocalPart } from '../../utils/matrix';
 import * as css from './EventReaders.css';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { UserAvatar } from '../user-avatar';
-import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useSpaceId } from '../../hooks/useSpace';
 import { getMouseEventCords } from '../../utils/dom';
+import { toMediaRef, useMediaSource } from '../../utils/coreMedia';
+
+type EventReaderAvatarProps = {
+  userId: string;
+  avatarMxc: string | undefined;
+  name: string;
+};
+
+function EventReaderAvatar({ userId, avatarMxc, name }: EventReaderAvatarProps) {
+  const avatarUrl = useMediaSource(
+    avatarMxc ? toMediaRef(avatarMxc, { width: 100, height: 100, resizeMethod: 'crop' }) : undefined
+  );
+
+  return (
+    <UserAvatar
+      userId={userId}
+      src={avatarUrl}
+      alt={name}
+      renderFallback={() => <Icon size="50" src={Icons.User} filled />}
+    />
+  );
+}
 
 export type EventReadersProps = {
-  room: Room;
+  roomId: string;
   eventId: string;
   requestClose: () => void;
 };
 export const EventReaders = as<'div', EventReadersProps>(
-  ({ className, room, eventId, requestClose, ...props }, ref) => {
-    const mx = useMatrixClient();
-    const useAuthentication = useMediaAuthentication();
-    const latestEventReaders = useRoomEventReaders(room, eventId);
+  ({ className, roomId, eventId, requestClose, ...props }, ref) => {
+    const latestEventReaders = useRoomEventReaders(roomId, eventId);
+    const members = useRoomMembers(roomId);
+    const memberById = useMemo(
+      () => new Map<string, MemberView>(members.map((member) => [member.userId, member])),
+      [members]
+    );
     const openProfile = useOpenUserRoomProfile();
-    const space = useSpaceOptionally();
+    const spaceId = useSpaceId();
 
-    const getName = (userId: string) =>
-      getMemberDisplayName(room, userId) ?? getMxIdLocalPart(userId) ?? userId;
+    const getName = (userId: string) => {
+      const rawDisplayName = memberById.get(userId)?.rawDisplayName;
+      return rawDisplayName !== undefined && rawDisplayName !== userId
+        ? rawDisplayName
+        : getMxIdLocalPart(userId) ?? userId;
+    };
 
     return (
       <Box
@@ -61,18 +88,7 @@ export const EventReaders = as<'div', EventReadersProps>(
             <Box className={css.Content} direction="Column">
               {latestEventReaders.map((readerId) => {
                 const name = getName(readerId);
-                const avatarMxcUrl = room.getMember(readerId)?.getMxcAvatarUrl();
-                const avatarUrl = avatarMxcUrl
-                  ? mx.mxcUrlToHttp(
-                      avatarMxcUrl,
-                      100,
-                      100,
-                      'crop',
-                      undefined,
-                      false,
-                      useAuthentication
-                    )
-                  : undefined;
+                const avatarMxcUrl = memberById.get(readerId)?.avatarMxc;
 
                 return (
                   <MenuItem
@@ -81,8 +97,8 @@ export const EventReaders = as<'div', EventReadersProps>(
                     radii="400"
                     onClick={(event: React.MouseEvent<HTMLElement>) => {
                       openProfile(
-                        room.roomId,
-                        space?.roomId,
+                        roomId,
+                        spaceId ?? undefined,
                         readerId,
                         getMouseEventCords(event.nativeEvent),
                         'Bottom'
@@ -90,12 +106,7 @@ export const EventReaders = as<'div', EventReadersProps>(
                     }}
                     before={
                       <Avatar size="200">
-                        <UserAvatar
-                          userId={readerId}
-                          src={avatarUrl ?? undefined}
-                          alt={name}
-                          renderFallback={() => <Icon size="50" src={Icons.User} filled />}
-                        />
+                        <EventReaderAvatar userId={readerId} avatarMxc={avatarMxcUrl} name={name} />
                       </Avatar>
                     }
                   >

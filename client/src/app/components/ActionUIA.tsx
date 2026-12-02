@@ -1,50 +1,56 @@
 import React, { ReactNode } from 'react';
-import { AuthDict, AuthType, IAuthData, UIAFlow } from 'matrix-js-sdk';
+import type { AuthData, AuthDict, UIAFlow } from '../../types/matrix/uia';
 import { getUIAFlowForStages } from '../utils/matrix-uia';
 import { useSupportedUIAFlows, useUIACompleted, useUIAFlow } from '../hooks/useUIAFlows';
 import { UIAFlowOverlay } from './UIAFlowOverlay';
 import { PasswordStage, SSOStage } from './uia-stages';
-import { useMatrixClient } from '../hooks/useMatrixClient';
+import { useCore } from '../hooks/useCore';
+import { getSessionUserId, useCoreSession } from '../hooks/useCoreSession';
 
-export const SUPPORTED_IN_APP_UIA_STAGES = [AuthType.Password, AuthType.Sso];
+export const SUPPORTED_IN_APP_UIA_STAGES = ['m.login.password', 'm.login.sso'];
 
-export const pickUIAFlow = (uiaFlows: UIAFlow[]): UIAFlow | undefined => {
-  const passwordFlow = getUIAFlowForStages(uiaFlows, [AuthType.Password]);
+export const pickUIAFlow = (uiaFlows: readonly UIAFlow[]): UIAFlow | undefined => {
+  const passwordFlow = getUIAFlowForStages(uiaFlows, ['m.login.password']);
   if (passwordFlow) return passwordFlow;
-  return getUIAFlowForStages(uiaFlows, [AuthType.Sso]);
+  return getUIAFlowForStages(uiaFlows, ['m.login.sso']);
 };
 
 type ActionUIAProps = {
-  authData: IAuthData;
+  authData: AuthData;
   ongoingFlow: UIAFlow;
   action: (authDict: AuthDict) => void;
   onCancel: () => void;
 };
 export function ActionUIA({ authData, ongoingFlow, action, onCancel }: ActionUIAProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const session = useCoreSession();
   const completed = useUIACompleted(authData);
   const { getStageToComplete } = useUIAFlow(authData, ongoingFlow);
 
   const stageToComplete = getStageToComplete();
 
   if (!stageToComplete) return null;
+  const ssoRedirectURL =
+    stageToComplete.type === 'm.login.sso'
+      ? core.auth.fallbackAuthUrl(stageToComplete.type, stageToComplete.session ?? '')
+      : null;
   return (
     <UIAFlowOverlay
       currentStep={completed.length + 1}
       stepCount={ongoingFlow.stages.length}
       onCancel={onCancel}
     >
-      {stageToComplete.type === AuthType.Password && (
+      {stageToComplete.type === 'm.login.password' && (
         <PasswordStage
-          userId={mx.getUserId()!}
+          userId={getSessionUserId(session)}
           stageData={stageToComplete}
           onCancel={onCancel}
           submitAuthDict={action}
         />
       )}
-      {stageToComplete.type === AuthType.Sso && stageToComplete.session && (
+      {stageToComplete.type === 'm.login.sso' && ssoRedirectURL !== null && (
         <SSOStage
-          ssoRedirectURL={mx.getFallbackAuthUrl(AuthType.Sso, stageToComplete.session)}
+          ssoRedirectURL={ssoRedirectURL}
           stageData={stageToComplete}
           onCancel={onCancel}
           submitAuthDict={action}
@@ -55,7 +61,7 @@ export function ActionUIA({ authData, ongoingFlow, action, onCancel }: ActionUIA
 }
 
 type ActionUIAFlowsLoaderProps = {
-  authData: IAuthData;
+  authData: AuthData;
   unsupported: () => ReactNode;
   children: (ongoingFlow: UIAFlow) => ReactNode;
 };

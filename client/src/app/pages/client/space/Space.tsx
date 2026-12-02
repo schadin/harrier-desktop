@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
+import type { CoreError } from '@harrier/core';
 import {
   Avatar,
   Box,
@@ -26,10 +27,8 @@ import {
   toRem,
 } from 'folds';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { JoinRule, Room } from 'matrix-js-sdk';
-import { RoomJoinRulesEventContent } from 'matrix-js-sdk/lib/types';
 import FocusTrap from 'focus-trap-react';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCore } from '../../../hooks/useCore';
 import { mDirectAtom } from '../../../state/mDirectList';
 import {
   NavCategory,
@@ -39,24 +38,29 @@ import {
   NavLink,
 } from '../../../components/nav';
 import { getSpaceLobbyPath, getSpaceRoomPath, getSpaceSearchPath } from '../../pathUtils';
-import { getCanonicalAliasOrRoomId, isRoomAlias } from '../../../utils/matrix';
+import { getCanonicalAliasOrRoomId } from '../../../utils/coreRoomNavigation';
+import { isRoomAlias } from '../../../utils/matrix';
 import { useSelectedRoom } from '../../../hooks/router/useSelectedRoom';
 import {
   useSpaceLobbySelected,
   useSpaceSearchSelected,
 } from '../../../hooks/router/useSelectedSpace';
-import { useSpace } from '../../../hooks/useSpace';
+import { useRequiredCoreSpace } from '../../../hooks/useSpace';
 import { VirtualTile } from '../../../components/virtualizer';
 import { RoomNavCategoryButton, RoomNavItem } from '../../../features/room-nav';
 import { makeNavCategoryId } from '../../../state/closedNavCategories';
 import { roomToUnreadAtom } from '../../../state/room/roomToUnread';
 import { useCategoryHandler } from '../../../hooks/useCategoryHandler';
 import { useNavToActivePathMapper } from '../../../hooks/useNavToActivePathMapper';
-import { useRoomName } from '../../../hooks/useRoomMeta';
+import { useCoreRoomMeta } from '../../../hooks/useCoreRoomMeta';
+import { useCoreRoom } from '../../../hooks/useCoreRoom';
+import { useGetCoreRoom } from '../../../hooks/useGetCoreRoom';
+import { useCoreSession } from '../../../hooks/useCoreSession';
 import { useSpaceJoinedHierarchy, sortRoomsByOrder } from '../../../hooks/useSpaceHierarchy';
 import { factoryRoomIdByActivity } from '../../../utils/sort';
 import {
   useRoomSortComparator,
+  useRoomSortSource,
   useSetSpaceRoomSort,
   useSpaceRoomSort,
 } from '../../../hooks/useRoomSort';
@@ -73,7 +77,7 @@ import { UseStateProvider } from '../../../components/UseStateProvider';
 import { LeaveSpacePrompt } from '../../../components/leave-space-prompt';
 import { copyToClipboard } from '../../../utils/dom';
 import { useClosedNavCategoriesAtom } from '../../../state/hooks/closedNavCategories';
-import { useStateEvent } from '../../../hooks/useStateEvent';
+import { useCoreRoomState } from '../../../hooks/useCoreRoomState';
 import { Membership, StateEvent } from '../../../../types/matrix/room';
 import { stopPropagation } from '../../../utils/keyboard';
 import { getMatrixToRoom } from '../../../plugins/matrix-to';
@@ -93,13 +97,17 @@ import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import { BreakWord } from '../../../styles/Text.css';
 import { InviteUserPrompt } from '../../../components/invite-user-prompt';
 import { useCallEmbed } from '../../../hooks/useCallEmbed';
+import { joinRoom } from '../../../utils/coreRoomActions';
+
+type RoomJoinRulesContent = { join_rule?: string };
 
 type SpaceMenuProps = {
-  room: Room;
+  room: { roomId: string };
   requestClose: () => void;
 };
 const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClose }, ref) => {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const session = useCoreSession();
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   const [developerTools] = useSetting(settingsAtom, 'developerTools');
   const roomToParents = useAtomValue(roomToParentsAtom);
@@ -107,7 +115,7 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
   const creators = useRoomCreators(room);
 
   const permissions = useRoomPermissions(creators, powerLevels);
-  const canInvite = permissions.action('invite', mx.getSafeUserId());
+  const canInvite = permissions.action('invite', session?.userId ?? '');
   const openSpaceSettings = useOpenSpaceSettings();
   const { navigateRoom } = useRoomNavigate();
 
@@ -116,18 +124,18 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
   const allChild = useSpaceChildren(
     allRoomsAtom,
     room.roomId,
-    useRecursiveChildScopeFactory(mx, roomToParents)
+    useRecursiveChildScopeFactory(roomToParents)
   );
   const unread = useRoomsUnread(allChild, roomToUnreadAtom);
 
   const handleMarkAsRead = () => {
-    allChild.forEach((childRoomId) => markAsRead(mx, childRoomId, hideActivity));
+    allChild.forEach((childRoomId) => markAsRead(core, childRoomId, hideActivity));
     requestClose();
   };
 
   const handleCopyLink = () => {
-    const roomIdOrAlias = getCanonicalAliasOrRoomId(mx, room.roomId);
-    const viaServers = isRoomAlias(roomIdOrAlias) ? undefined : getViaServers(room);
+    const roomIdOrAlias = getCanonicalAliasOrRoomId(core, room.roomId);
+    const viaServers = isRoomAlias(roomIdOrAlias) ? undefined : getViaServers(core, room.roomId);
     copyToClipboard(getMatrixToRoom(roomIdOrAlias, viaServers));
     requestClose();
   };
@@ -151,7 +159,7 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
       <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
         {invitePrompt && room && (
           <InviteUserPrompt
-            room={room}
+            roomId={room.roomId}
             requestClose={() => {
               setInvitePrompt(false);
               requestClose();
@@ -253,17 +261,14 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
 });
 
 function SpaceHeader() {
-  const space = useSpace();
-  const spaceName = useRoomName(space);
+  const space = useRequiredCoreSpace();
+  const { name: spaceName } = useCoreRoomMeta(space.roomId);
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const [sortMenuAnchor, setSortMenuAnchor] = useState<RectCords>();
   const sortType = useSpaceRoomSort(space.roomId);
   const setSpaceRoomSort = useSetSpaceRoomSort();
 
-  const joinRules = useStateEvent(
-    space,
-    StateEvent.RoomJoinRules
-  )?.getContent<RoomJoinRulesEventContent>();
+  const joinRules = useCoreRoomState<RoomJoinRulesContent>(space, StateEvent.RoomJoinRules);
 
   const handleOpenMenu: MouseEventHandler<HTMLButtonElement> = (evt) => {
     const cords = evt.currentTarget.getBoundingClientRect();
@@ -294,7 +299,7 @@ function SpaceHeader() {
             <Text size="H4" truncate>
               {spaceName}
             </Text>
-            {joinRules?.join_rule !== JoinRule.Public && <Icon src={Icons.Lock} size="50" />}
+            {joinRules?.join_rule !== 'public' && <Icon src={Icons.Lock} size="50" />}
           </Box>
           <Box shrink="No">
             <IconButton
@@ -355,23 +360,20 @@ function SpaceHeader() {
 
 type SpaceTombstoneProps = { roomId: string; replacementRoomId: string };
 export function SpaceTombstone({ roomId, replacementRoomId }: SpaceTombstoneProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const { navigateSpace } = useRoomNavigate();
 
-  const [joinState, handleJoin] = useAsyncCallback(
-    useCallback(() => {
-      const currentRoom = mx.getRoom(roomId);
-      const via = currentRoom ? getViaServers(currentRoom) : [];
-      return mx.joinRoom(replacementRoomId, {
-        viaServers: via,
-      });
-    }, [mx, roomId, replacementRoomId])
+  const [joinState, handleJoin] = useAsyncCallback<string, CoreError, []>(
+    useCallback(
+      () => joinRoom(core, replacementRoomId, getViaServers(core, roomId)),
+      [core, roomId, replacementRoomId]
+    )
   );
-  const replacementRoom = mx.getRoom(replacementRoomId);
+  const replacementRoom = useCoreRoom(replacementRoomId);
 
   const handleOpen = () => {
     if (replacementRoom) navigateSpace(replacementRoom.roomId);
-    if (joinState.status === AsyncStatus.Success) navigateSpace(joinState.data.roomId);
+    if (joinState.status === AsyncStatus.Success) navigateSpace(joinState.data);
   };
 
   return (
@@ -390,12 +392,12 @@ export function SpaceTombstone({ roomId, replacementRoomId }: SpaceTombstoneProp
         <Text size="T200">This space has been replaced and is no longer active.</Text>
         {joinState.status === AsyncStatus.Error && (
           <Text className={BreakWord} style={{ color: color.Critical.Main }} size="T200">
-            {(joinState.error as any)?.message ?? 'Failed to join replacement space!'}
+            {joinState.error.message ?? 'Failed to join replacement space!'}
           </Text>
         )}
       </Box>
       <Box direction="Column" shrink="No">
-        {replacementRoom?.getMyMembership() === Membership.Join ||
+        {replacementRoom?.membership === Membership.Join ||
         joinState.status === AsyncStatus.Success ? (
           <Button onClick={handleOpen} size="300" variant="Success" fill="Solid" radii="300">
             <Text size="B300">Open New Space</Text>
@@ -423,10 +425,11 @@ export function SpaceTombstone({ roomId, replacementRoomId }: SpaceTombstoneProp
 }
 
 export function Space() {
-  const mx = useMatrixClient();
-  const space = useSpace();
+  const core = useCore();
+  const sortSource = useRoomSortSource();
+  const space = useRequiredCoreSpace();
   useNavToActivePathMapper(space.roomId);
-  const spaceIdOrAlias = getCanonicalAliasOrRoomId(mx, space.roomId);
+  const spaceIdOrAlias = getCanonicalAliasOrRoomId(core, space.roomId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const mDirects = useAtomValue(mDirectAtom);
   const roomToUnread = useAtomValue(roomToUnreadAtom);
@@ -434,7 +437,10 @@ export function Space() {
   const allJoinedRooms = useMemo(() => new Set(allRooms), [allRooms]);
   const notificationPreferences = useRoomsNotificationPreferencesContext();
 
-  const tombstoneEvent = useStateEvent(space, StateEvent.RoomTombstone);
+  const tombstoneContent = useCoreRoomState<{ body?: string; replacement_room?: string }>(
+    space,
+    StateEvent.RoomTombstone
+  );
   const selectedRoomId = useSelectedRoom();
   const lobbySelected = useSpaceLobbySelected(spaceIdOrAlias);
   const searchSelected = useSpaceSearchSelected(spaceIdOrAlias);
@@ -442,15 +448,7 @@ export function Space() {
 
   const [closedCategories, setClosedCategories] = useAtom(useClosedNavCategoriesAtom());
 
-  const getRoom = useCallback(
-    (rId: string): Room | undefined => {
-      if (allJoinedRooms.has(rId)) {
-        return mx.getRoom(rId) ?? undefined;
-      }
-      return undefined;
-    },
-    [mx, allJoinedRooms]
-  );
+  const getRoom = useGetCoreRoom(allJoinedRooms);
 
   const sortComparator = useRoomSortComparator();
 
@@ -472,7 +470,7 @@ export function Space() {
       (parentId, items) => {
         const closed = closedCategories.has(makeNavCategoryId(space.roomId, parentId));
         if (closed) {
-          items.sort((a, b) => factoryRoomIdByActivity(mx)(a.roomId, b.roomId));
+          items.sort((a, b) => factoryRoomIdByActivity(sortSource)(a.roomId, b.roomId));
           return items;
         }
         const comparator = sortComparator(parentId);
@@ -482,7 +480,7 @@ export function Space() {
         items.sort((a, b) => comparator(a.roomId, b.roomId));
         return items;
       },
-      [mx, space.roomId, closedCategories, sortComparator]
+      [sortSource, space.roomId, closedCategories, sortComparator]
     )
   );
 
@@ -498,22 +496,22 @@ export function Space() {
   );
 
   const getToLink = (roomId: string) =>
-    getSpaceRoomPath(spaceIdOrAlias, getCanonicalAliasOrRoomId(mx, roomId));
+    getSpaceRoomPath(spaceIdOrAlias, getCanonicalAliasOrRoomId(core, roomId));
 
   return (
     <PageNav>
       <SpaceHeader />
       <PageNavContent scrollRef={scrollRef}>
         <Box direction="Column" gap="300">
-          {tombstoneEvent && (
+          {tombstoneContent && (
             <SpaceTombstone
               roomId={space.roomId}
-              replacementRoomId={tombstoneEvent.getContent().replacement_room}
+              replacementRoomId={tombstoneContent.replacement_room ?? ''}
             />
           )}
           <NavCategory>
             <NavItem variant="Background" radii="400" aria-selected={lobbySelected}>
-              <NavLink to={getSpaceLobbyPath(getCanonicalAliasOrRoomId(mx, space.roomId))}>
+              <NavLink to={getSpaceLobbyPath(spaceIdOrAlias)}>
                 <NavItemContent>
                   <Box as="span" grow="Yes" alignItems="Center" gap="200">
                     <Avatar size="200" radii="400">
@@ -529,7 +527,7 @@ export function Space() {
               </NavLink>
             </NavItem>
             <NavItem variant="Background" radii="400" aria-selected={searchSelected}>
-              <NavLink to={getSpaceSearchPath(getCanonicalAliasOrRoomId(mx, space.roomId))}>
+              <NavLink to={getSpaceSearchPath(spaceIdOrAlias)}>
                 <NavItemContent>
                   <Box as="span" grow="Yes" alignItems="Center" gap="200">
                     <Avatar size="200" radii="400">
@@ -553,10 +551,10 @@ export function Space() {
           >
             {virtualizer.getVirtualItems().map((vItem) => {
               const { roomId } = hierarchy[vItem.index] ?? {};
-              const room = mx.getRoom(roomId);
+              const room = getRoom(roomId);
               if (!room) return null;
 
-              if (room.isSpaceRoom()) {
+              if (room.isSpace) {
                 const categoryId = makeNavCategoryId(space.roomId, roomId);
 
                 return (
@@ -583,7 +581,7 @@ export function Space() {
               return (
                 <VirtualTile virtualItem={vItem} key={vItem.index} ref={virtualizer.measureElement}>
                   <RoomNavItem
-                    room={room}
+                    roomId={roomId}
                     selected={selectedRoomId === roomId}
                     showAvatar={mDirects.has(roomId)}
                     direct={mDirects.has(roomId)}

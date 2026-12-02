@@ -4,9 +4,7 @@ import { useAtomValue } from 'jotai';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { SearchOrderBy } from 'matrix-js-sdk';
 import { PageHero, PageHeroEmpty, PageHeroSection } from '../../components/page';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { _SearchPathSearchParams } from '../../pages/paths';
 import { useSetting } from '../../state/hooks/settings';
 import { settingsAtom } from '../../state/settings';
@@ -50,9 +48,8 @@ export function MessageSearch({
   senders,
   scrollRef,
 }: MessageSearchProps) {
-  const mx = useMatrixClient();
   const mDirects = useAtomValue(mDirectAtom);
-  const allRooms = useRooms(mx, allRoomsAtom, mDirects);
+  const allRooms = useRooms(allRoomsAtom, mDirects);
   const [mediaAutoLoad] = useSetting(settingsAtom, 'mediaAutoLoad');
   const [urlPreview] = useSetting(settingsAtom, 'urlPreview');
   const [legacyUsernameColor] = useSetting(settingsAtom, 'legacyUsernameColor');
@@ -88,7 +85,7 @@ export function MessageSearch({
 
     return {
       term: searchPathSearchParams.term,
-      order: searchPathSearchParams.order ?? SearchOrderBy.Recent,
+      order: (searchPathSearchParams.order ?? 'recent') as 'recent' | 'rank',
       rooms: searchParamRooms ?? defaultRooms,
       senders: searchParamsSenders ?? senders,
     };
@@ -274,9 +271,6 @@ export function MessageSearch({
             {vItems.map((vItem) => {
               const group = groups[vItem.index];
               if (!group) return null;
-              const groupRoom = mx.getRoom(group.roomId);
-              if (!groupRoom) return null;
-
               return (
                 <VirtualTile
                   virtualItem={vItem}
@@ -285,13 +279,13 @@ export function MessageSearch({
                   key={vItem.index}
                 >
                   <SearchResultGroup
-                    room={groupRoom}
+                    roomId={group.roomId}
                     highlights={highlights}
                     items={group.items}
                     mediaAutoLoad={mediaAutoLoad}
                     urlPreview={urlPreview}
                     onOpen={navigateRoom}
-                    legacyUsernameColor={legacyUsernameColor || mDirects.has(groupRoom.roomId)}
+                    legacyUsernameColor={legacyUsernameColor || mDirects.has(group.roomId)}
                     hour24Clock={hour24Clock}
                     dateFormatString={dateFormatString}
                   />

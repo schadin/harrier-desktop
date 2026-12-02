@@ -15,28 +15,49 @@ import {
   Text,
   toRem,
 } from 'folds';
-import { CallMembership } from 'matrix-js-sdk/lib/matrixrtc/CallMembership';
+import type { CallParticipantView, MemberView } from '@harrier/core';
 import FocusTrap from 'focus-trap-react';
-import { Room } from 'matrix-js-sdk';
 import * as css from './styles.css';
 import { stopPropagation } from '../../utils/keyboard';
-import { getMemberAvatarMxc, getMemberDisplayName } from '../../utils/room';
-import { getMxIdLocalPart, mxcUrlToHttp } from '../../utils/matrix';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
-import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
+import { getMxIdLocalPart } from '../../utils/matrix';
 import { UserAvatar } from '../../components/user-avatar';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
 import { getMouseEventCords } from '../../utils/dom';
+import { toMediaRef, useMediaSource } from '../../utils/coreMedia';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
+
+type LiveMemberAvatarProps = {
+  userId: string;
+  avatarMxc: string | undefined;
+  name: string;
+};
+
+function LiveMemberAvatar({ userId, avatarMxc, name }: LiveMemberAvatarProps) {
+  const avatarUrl = useMediaSource(
+    avatarMxc ? toMediaRef(avatarMxc, { width: 96, height: 96 }) : undefined
+  );
+
+  return (
+    <UserAvatar
+      userId={userId}
+      src={avatarUrl}
+      alt={name}
+      renderFallback={() => <Icon size="50" src={Icons.User} filled />}
+    />
+  );
+}
 
 type LiveChipProps = {
-  room: Room;
-  members: CallMembership[];
+  roomId: string;
+  members: readonly CallParticipantView[];
   count: number;
 };
-export function LiveChip({ count, room, members }: LiveChipProps) {
-  const mx = useMatrixClient();
-  const useAuthentication = useMediaAuthentication();
+export function LiveChip({ count, roomId, members }: LiveChipProps) {
   const openUserProfile = useOpenUserRoomProfile();
+  const roomMembers = useRoomMembers(roomId);
+  const memberById = new Map<string, MemberView>(
+    roomMembers.map((member) => [member.userId, member])
+  );
 
   const [cords, setCords] = useState<RectCords>();
 
@@ -71,14 +92,14 @@ export function LiveChip({ count, room, members }: LiveChipProps) {
               <Scroll size="0" hideTrack visibility="Hover">
                 <Box direction="Column" style={{ padding: config.space.S100 }}>
                   {members.map((callMember) => {
-                    const userId = callMember.sender;
+                    const { userId } = callMember;
                     if (!userId) return null;
+                    const member = memberById.get(userId);
                     const name =
-                      getMemberDisplayName(room, userId) ?? getMxIdLocalPart(userId) ?? userId;
-                    const avatarMxc = getMemberAvatarMxc(room, userId);
-                    const avatarUrl = avatarMxc
-                      ? mxcUrlToHttp(mx, avatarMxc, useAuthentication, 96, 96) ?? undefined
-                      : undefined;
+                      member?.rawDisplayName !== undefined && member.rawDisplayName !== userId
+                        ? member.rawDisplayName
+                        : getMxIdLocalPart(userId) ?? userId;
+                    const avatarMxc = member?.avatarMxc;
 
                     return (
                       <MenuItem
@@ -89,7 +110,7 @@ export function LiveChip({ count, room, members }: LiveChipProps) {
                         style={{ paddingLeft: config.space.S200 }}
                         onClick={(evt: React.MouseEvent<HTMLElement>) =>
                           openUserProfile(
-                            room.roomId,
+                            roomId,
                             undefined,
                             userId,
                             getMouseEventCords(evt.nativeEvent),
@@ -98,12 +119,7 @@ export function LiveChip({ count, room, members }: LiveChipProps) {
                         }
                         before={
                           <Avatar size="200" radii="400">
-                            <UserAvatar
-                              userId={userId}
-                              src={avatarUrl}
-                              alt={name}
-                              renderFallback={() => <Icon size="50" src={Icons.User} filled />}
-                            />
+                            <LiveMemberAvatar userId={userId} avatarMxc={avatarMxc} name={name} />
                           </Avatar>
                         }
                       >

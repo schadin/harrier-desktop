@@ -3,23 +3,24 @@ import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { SequenceCard } from '../../components/sequence-card';
 import * as css from './styles.css';
 import { ChatButton, ControlDivider, MicrophoneButton, SoundButton, VideoButton } from './Controls';
-import { useIsDirectRoom, useRoom } from '../../hooks/useRoom';
+import { useRequiredCoreRoomFromContext, useRoomId } from '../../hooks/useRoom';
 import { useCallEmbed, useCallJoined, useCallStart } from '../../hooks/useCallEmbed';
 import { useCallPreferences } from '../../state/hooks/callPreferences';
 
 type PrescreenControlsProps = {
   canJoin?: boolean;
 };
+
 export function PrescreenControls({ canJoin }: PrescreenControlsProps) {
-  const room = useRoom();
+  const roomId = useRoomId();
+  useRequiredCoreRoomFromContext();
   const callEmbed = useCallEmbed();
   const callJoined = useCallJoined(callEmbed);
-  const direct = useIsDirectRoom();
 
-  const inOtherCall = callEmbed && callEmbed.roomId !== room.roomId;
+  const inOtherCall = callEmbed && callEmbed.roomId !== roomId;
 
-  const startCall = useCallStart(direct);
-  const joining = callEmbed?.roomId === room.roomId && !callJoined;
+  const startCall = useCallStart();
+  const joining = callEmbed?.roomId === roomId && !callJoined;
 
   const disabled = inOtherCall || !canJoin;
 
@@ -52,7 +53,9 @@ export function PrescreenControls({ canJoin }: PrescreenControlsProps) {
         <Button
           variant={disabled ? 'Secondary' : 'Success'}
           fill={disabled ? 'Soft' : 'Solid'}
-          onClick={() => startCall(room, { microphone, video, sound })}
+          onClick={() => {
+            startCall(roomId, { microphone, video, sound });
+          }}
           disabled={disabled || joining}
           before={
             joining ? (

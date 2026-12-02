@@ -2,7 +2,7 @@ import React, { MouseEventHandler, useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import FocusTrap from 'focus-trap-react';
 import { isKeyHotkey } from 'is-hotkey';
-import { Room } from 'matrix-js-sdk';
+import type { RoomView } from '@harrier/core';
 import {
   PopOut,
   Menu,
@@ -20,13 +20,16 @@ import {
   Scroll,
   Avatar,
 } from 'folds';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { getMxIdServer } from '../../utils/matrix';
+import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';
+import { useCore } from '../../hooks/useCore';
+import { getSafeSessionUserId, useCoreSession } from '../../hooks/useCoreSession';
 import { useCloseUserRoomProfile } from '../../state/hooks/userRoomProfile';
 import { stopPropagation } from '../../utils/keyboard';
 import { copyToClipboard } from '../../utils/dom';
 import { getExploreServerPath } from '../../pages/pathUtils';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
+import { setIgnoredUsers } from '../../utils/coreRoomActions';
 import { factoryRoomIdByAtoZ } from '../../utils/sort';
 import {
   useMutualRooms,
@@ -36,9 +39,10 @@ import {
 import { useRoomNavigate } from '../../hooks/useRoomNavigate';
 import { useDirectRooms } from '../../pages/client/direct/useDirectRooms';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
-import { useAllJoinedRoomsSet, useGetRoom } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
+import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
+import { useRoomSortSource } from '../../hooks/useRoomSort';
 import { RoomAvatar, RoomIcon } from '../room-avatar';
-import { getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../utils/room';
 import { nameInitials } from '../../utils/common';
 import { getMatrixToUser } from '../../plugins/matrix-to';
 import { useTimeoutToggle } from '../../hooks/useTimeoutToggle';
@@ -47,8 +51,8 @@ import { CutoutCard } from '../cutout-card';
 import { SettingTile } from '../setting-tile';
 
 export function ServerChip({ server }: { server: string }) {
-  const mx = useMatrixClient();
-  const myServer = getMxIdServer(mx.getSafeUserId());
+  const session = useCoreSession();
+  const myServer = getMxIdServer(getSafeSessionUserId(session));
   const navigate = useNavigate();
   const closeProfile = useCloseUserRoomProfile();
   const [copied, setCopied] = useTimeoutToggle();
@@ -229,13 +233,15 @@ export function ShareChip({ userId }: { userId: string }) {
 }
 
 type MutualRoomsData = {
-  rooms: Room[];
-  spaces: Room[];
-  directs: Room[];
+  rooms: RoomView[];
+  spaces: RoomView[];
+  directs: RoomView[];
 };
 
 export function MutualRoomsChip({ userId }: { userId: string }) {
-  const mx = useMatrixClient();
+  const core = useCore();
+  const session = useCoreSession();
+  const sortSource = useRoomSortSource();
   const mutualRoomSupported = useMutualRoomsSupport();
   const mutualRoomUnstable = useUnstableMutualRoomsSupport();
   const mutualRoomsState = useMutualRooms(userId);
@@ -246,7 +252,7 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
   const useAuthentication = useMediaAuthentication();
 
   const allJoinedRooms = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allJoinedRooms);
+  const getRoom = useGetCoreRoom(allJoinedRooms);
 
   const [cords, setCords] = useState<RectCords>();
 
@@ -265,11 +271,11 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
 
     if (mutualRoomsState.status === AsyncStatus.Success) {
       const mutualRooms = mutualRoomsState.data
-        .sort(factoryRoomIdByAtoZ(mx))
+        .sort(factoryRoomIdByAtoZ(sortSource))
         .map(getRoom)
-        .filter((room): room is Room => !!room);
+        .filter((room): room is RoomView => !!room);
       mutualRooms.forEach((room) => {
-        if (room.isSpaceRoom()) {
+        if (room.isSpace) {
           data.spaces.push(room);
           return;
         }
@@ -281,19 +287,27 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
       });
     }
     return data;
-  }, [mutualRoomsState, getRoom, directs, mx]);
+  }, [mutualRoomsState, getRoom, directs, sortSource]);
 
   if (
-    userId === mx.getSafeUserId() ||
+    userId === getSafeSessionUserId(session) ||
     (!mutualRoomSupported && !mutualRoomUnstable) ||
     mutualRoomsState.status === AsyncStatus.Error
   ) {
     return null;
   }
 
-  const renderItem = (room: Room) => {
+  const renderItem = (room: RoomView) => {
     const { roomId } = room;
     const dm = directs.includes(roomId);
+    const avatarMxc = dm ? room.dmAvatarMxc : room.avatarMxc;
+    const avatarUrl = avatarMxc
+      ? resolveMediaUrl(
+          core,
+          toMediaRef(avatarMxc, { width: 96, height: 96, resizeMethod: 'crop' }),
+          { useAuthentication }
+        ) ?? undefined
+      : undefined;
 
     return (
       <MenuItem
@@ -304,7 +318,7 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
         radii="300"
         style={{ paddingLeft: config.space.S100 }}
         onClick={() => {
-          if (room.isSpaceRoom()) {
+          if (room.isSpace) {
             navigateSpace(roomId);
           } else {
             navigateRoom(roomId);
@@ -313,14 +327,10 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
         }}
         before={
           <Avatar size="200" radii={dm ? '400' : '300'}>
-            {dm || room.isSpaceRoom() ? (
+            {dm || room.isSpace ? (
               <RoomAvatar
                 roomId={room.roomId}
-                src={
-                  dm
-                    ? getDirectRoomAvatarUrl(mx, room, 96, useAuthentication)
-                    : getRoomAvatarUrl(mx, room, 96, useAuthentication)
-                }
+                src={avatarUrl}
                 alt={room.name}
                 renderFallback={() => (
                   <Text as="span" size="H6">
@@ -329,7 +339,7 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
                 )}
               />
             ) : (
-              <RoomIcon size="100" joinRule={room.getJoinRule()} roomType={room.getType()} />
+              <RoomIcon size="100" joinRule={room.joinRule} roomType={room.roomType} />
             )}
           </Avatar>
         }
@@ -443,7 +453,7 @@ export function IgnoredUserAlert() {
 }
 
 export function OptionsChip({ userId }: { userId: string }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const [cords, setCords] = useState<RectCords>();
 
   const open: MouseEventHandler<HTMLButtonElement> = (evt) => {
@@ -459,8 +469,8 @@ export function OptionsChip({ userId }: { userId: string }) {
     useCallback(async () => {
       const users = ignoredUsers.filter((u) => u !== userId);
       if (!ignored) users.push(userId);
-      await mx.setIgnoredUsers(users);
-    }, [mx, ignoredUsers, userId, ignored])
+      await setIgnoredUsers(core, users);
+    }, [core, ignoredUsers, userId, ignored])
   );
   const ignoring = ignoreState.status === AsyncStatus.Loading;
 

@@ -1,14 +1,16 @@
 import { Box, Button, color, config, Icon, Icons, Spinner, Text, Input } from 'folds';
 import React, { useCallback, useRef } from 'react';
-import { useRoom } from '../../hooks/useRoom';
+import type { CoreError } from '@harrier/core';
+import { useRoomId } from '../../hooks/useRoom';
 import { CutoutCard } from '../cutout-card';
 import { SettingTile } from '../setting-tile';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCore } from '../../hooks/useCore';
 import { BreakWord } from '../../styles/Text.css';
 import { useSetting } from '../../state/hooks/settings';
 import { settingsAtom } from '../../state/settings';
 import { timeDayMonYear, timeHourMinute } from '../../utils/time';
+import { unwrapCoreResult } from '../../utils/coreRoomActions';
 
 type UserKickAlertProps = {
   reason?: string;
@@ -64,18 +66,18 @@ type UserBanAlertProps = {
   ts?: number;
 };
 export function UserBanAlert({ userId, reason, canUnban, bannedBy, ts }: UserBanAlertProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const core = useCore();
+  const roomId = useRoomId();
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
 
   const time = ts ? timeHourMinute(ts, hour24Clock) : undefined;
   const date = ts ? timeDayMonYear(ts, dateFormatString) : undefined;
 
-  const [unbanState, unban] = useAsyncCallback<undefined, Error, []>(
+  const [unbanState, unban] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await mx.unban(room.roomId, userId);
-    }, [mx, room, userId])
+      await unwrapCoreResult(core.rooms.unban(roomId, userId));
+    }, [core, roomId, userId])
   );
   const banning = unbanState.status === AsyncStatus.Loading;
   const error = unbanState.status === AsyncStatus.Error;
@@ -139,18 +141,18 @@ type UserInviteAlertProps = {
   ts?: number;
 };
 export function UserInviteAlert({ userId, reason, canKick, invitedBy, ts }: UserInviteAlertProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const core = useCore();
+  const roomId = useRoomId();
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
 
   const time = ts ? timeHourMinute(ts, hour24Clock) : undefined;
   const date = ts ? timeDayMonYear(ts, dateFormatString) : undefined;
 
-  const [kickState, kick] = useAsyncCallback<undefined, Error, []>(
+  const [kickState, kick] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await mx.kick(room.roomId, userId);
-    }, [mx, room, userId])
+      await unwrapCoreResult(core.rooms.kick(roomId, userId));
+    }, [core, roomId, userId])
   );
   const kicking = kickState.status === AsyncStatus.Loading;
   const error = kickState.status === AsyncStatus.Error;
@@ -215,8 +217,8 @@ type UserModerationProps = {
   canInvite: boolean;
 };
 export function UserModeration({ userId, canKick, canBan, canInvite }: UserModerationProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const core = useCore();
+  const roomId = useRoomId();
   const reasonInputRef = useRef<HTMLInputElement>(null);
 
   const getReason = useCallback((): string | undefined => {
@@ -227,22 +229,22 @@ export function UserModeration({ userId, canKick, canBan, canInvite }: UserModer
     return reason;
   }, []);
 
-  const [kickState, kick] = useAsyncCallback<undefined, Error, []>(
+  const [kickState, kick] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await mx.kick(room.roomId, userId, getReason());
-    }, [mx, room, userId, getReason])
+      await unwrapCoreResult(core.rooms.kick(roomId, userId, getReason()));
+    }, [core, roomId, userId, getReason])
   );
 
-  const [banState, ban] = useAsyncCallback<undefined, Error, []>(
+  const [banState, ban] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await mx.ban(room.roomId, userId, getReason());
-    }, [mx, room, userId, getReason])
+      await unwrapCoreResult(core.rooms.ban(roomId, userId, getReason()));
+    }, [core, roomId, userId, getReason])
   );
 
-  const [inviteState, invite] = useAsyncCallback<undefined, Error, []>(
+  const [inviteState, invite] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await mx.invite(room.roomId, userId, getReason());
-    }, [mx, room, userId, getReason])
+      await unwrapCoreResult(core.rooms.invite(roomId, userId, getReason()));
+    }, [core, roomId, userId, getReason])
   );
 
   const disabled =

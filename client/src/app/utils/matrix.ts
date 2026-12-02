@@ -3,21 +3,9 @@ import {
   decryptAttachment,
   encryptAttachment,
 } from 'browser-encrypt-attachment';
-import {
-  EventTimeline,
-  MatrixClient,
-  MatrixError,
-  MatrixEvent,
-  Room,
-  RoomMember,
-  UploadProgress,
-  UploadResponse,
-} from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { CoreError } from '@harrier/core';
 import { IImageInfo, IThumbnailContent, IVideoInfo } from '../../types/matrix/common';
-import { AccountDataEvent } from '../../types/matrix/accountData';
-import { getStateEvent } from './room';
-import { Membership, StateEvent } from '../../types/matrix/room';
 
 const DOMAIN_REGEX = /\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}\b/;
 
@@ -36,26 +24,6 @@ export const isUserId = (id: string): boolean => validMxId(id) && id.startsWith(
 export const isRoomId = (id: string): boolean => id.startsWith('!');
 
 export const isRoomAlias = (id: string): boolean => validMxId(id) && id.startsWith('#');
-
-export const getCanonicalAliasRoomId = (mx: MatrixClient, alias: string): string | undefined =>
-  mx
-    .getRooms()
-    ?.find(
-      (room) =>
-        room.getCanonicalAlias() === alias &&
-        getStateEvent(room, StateEvent.RoomTombstone) === undefined
-    )?.roomId;
-
-export const getCanonicalAliasOrRoomId = (mx: MatrixClient, roomId: string): string => {
-  const room = mx.getRoom(roomId);
-  if (!room) return roomId;
-  if (getStateEvent(room, StateEvent.RoomTombstone) !== undefined) return roomId;
-  const alias = room.getCanonicalAlias();
-  if (alias && getCanonicalAliasRoomId(mx, alias) === roomId) {
-    return alias;
-  }
-  return roomId;
-};
 
 export const getImageInfo = (img: HTMLImageElement, fileOrBlob: File | Blob): IImageInfo => {
   const info: IImageInfo = {};
@@ -135,167 +103,6 @@ export const decryptFile = async (
 
 export type TUploadContent = File | Blob;
 
-export type ContentUploadOptions = {
-  name?: string;
-  fileType?: string;
-  hideFilename?: boolean;
-  onPromise?: (promise: Promise<UploadResponse>) => void;
-  onProgress?: (progress: UploadProgress) => void;
-  onSuccess: (mxc: string) => void;
-  onError: (error: MatrixError) => void;
-};
-
-export const uploadContent = async (
-  mx: MatrixClient,
-  file: TUploadContent,
-  options: ContentUploadOptions
-) => {
-  const { name, fileType, hideFilename, onProgress, onPromise, onSuccess, onError } = options;
-
-  const uploadPromise = mx.uploadContent(file, {
-    name,
-    type: fileType,
-    includeFilename: !hideFilename,
-    progressHandler: onProgress,
-  });
-  onPromise?.(uploadPromise);
-  try {
-    const data = await uploadPromise;
-    const mxc = data.content_uri;
-    if (mxc) onSuccess(mxc);
-    else onError(new MatrixError(data));
-  } catch (e: any) {
-    const error = typeof e?.message === 'string' ? e.message : undefined;
-    const errcode = typeof e?.name === 'string' ? e.message : undefined;
-    onError(new MatrixError({ error, errcode }));
-  }
-};
-
-export const matrixEventByRecency = (m1: MatrixEvent, m2: MatrixEvent) => m2.getTs() - m1.getTs();
-
-export const factoryEventSentBy = (senderId: string) => (ev: MatrixEvent) =>
-  ev.getSender() === senderId;
-
-export const eventWithShortcode = (ev: MatrixEvent) =>
-  typeof ev.getContent().shortcode === 'string';
-
-export const getDMRoomFor = (mx: MatrixClient, userId: string): Room | undefined => {
-  const dmLikeRooms = mx
-    .getRooms()
-    .filter(
-      (room) =>
-        room.getMyMembership() === Membership.Join &&
-        room.hasEncryptionStateEvent() &&
-        room.getMembers().length <= 2
-    );
-
-  return dmLikeRooms.find((room) => room.getMember(userId));
-};
-
-export const guessDmRoomUserId = (room: Room, myUserId: string): string => {
-  const getOldestMember = (members: RoomMember[]): RoomMember | undefined => {
-    let oldestMemberTs: number | undefined;
-    let oldestMember: RoomMember | undefined;
-
-    const pickOldestMember = (member: RoomMember) => {
-      if (member.userId === myUserId) return;
-
-      if (
-        oldestMemberTs === undefined ||
-        (member.events.member && member.events.member.getTs() < oldestMemberTs)
-      ) {
-        oldestMember = member;
-        oldestMemberTs = member.events.member?.getTs();
-      }
-    };
-
-    members.forEach(pickOldestMember);
-
-    return oldestMember;
-  };
-
-  // Pick the joined user who's been here longest (and isn't us),
-  const member = getOldestMember(room.getJoinedMembers());
-  if (member) return member.userId;
-
-  // if there are no joined members other than us, use the oldest member
-  const member1 = getOldestMember(
-    room.getLiveTimeline().getState(EventTimeline.FORWARDS)?.getMembers() ?? []
-  );
-  return member1?.userId ?? myUserId;
-};
-
-export const addRoomIdToMDirect = async (
-  mx: MatrixClient,
-  roomId: string,
-  userId: string
-): Promise<void> => {
-  const mDirectsEvent = mx.getAccountData(AccountDataEvent.Direct as any);
-  let userIdToRoomIds: Record<string, string[]> = {};
-
-  if (typeof mDirectsEvent !== 'undefined')
-    userIdToRoomIds = structuredClone(mDirectsEvent.getContent());
-
-  // remove it from the lists of any others users
-  // (it can only be a DM room for one person)
-  Object.keys(userIdToRoomIds).forEach((targetUserId) => {
-    const roomIds = userIdToRoomIds[targetUserId];
-
-    if (targetUserId !== userId) {
-      const indexOfRoomId = roomIds.indexOf(roomId);
-      if (indexOfRoomId > -1) {
-        roomIds.splice(indexOfRoomId, 1);
-      }
-    }
-  });
-
-  const roomIds = userIdToRoomIds[userId] || [];
-  if (roomIds.indexOf(roomId) === -1) {
-    roomIds.push(roomId);
-  }
-  userIdToRoomIds[userId] = roomIds;
-
-  await mx.setAccountData(AccountDataEvent.Direct as any, userIdToRoomIds as any);
-};
-
-export const removeRoomIdFromMDirect = async (mx: MatrixClient, roomId: string): Promise<void> => {
-  const mDirectsEvent = mx.getAccountData(AccountDataEvent.Direct as any);
-  let userIdToRoomIds: Record<string, string[]> = {};
-
-  if (typeof mDirectsEvent !== 'undefined')
-    userIdToRoomIds = structuredClone(mDirectsEvent.getContent());
-
-  Object.keys(userIdToRoomIds).forEach((targetUserId) => {
-    const roomIds = userIdToRoomIds[targetUserId];
-    const indexOfRoomId = roomIds.indexOf(roomId);
-    if (indexOfRoomId > -1) {
-      roomIds.splice(indexOfRoomId, 1);
-    }
-  });
-
-  await mx.setAccountData(AccountDataEvent.Direct as any, userIdToRoomIds as any);
-};
-
-export const mxcUrlToHttp = (
-  mx: MatrixClient,
-  mxcUrl: string,
-  useAuthentication?: boolean,
-  width?: number,
-  height?: number,
-  resizeMethod?: string,
-  allowDirectLinks?: boolean,
-  allowRedirects?: boolean
-): string | null =>
-  mx.mxcUrlToHttp(
-    mxcUrl,
-    width,
-    height,
-    resizeMethod,
-    allowDirectLinks,
-    allowRedirects,
-    useAuthentication
-  );
-
 export const downloadMedia = async (src: string): Promise<Blob> => {
   // this request is authenticated by service worker
   const res = await fetch(src, { method: 'GET' });
@@ -303,14 +110,36 @@ export const downloadMedia = async (src: string): Promise<Blob> => {
   return blob;
 };
 
-export const downloadEncryptedMedia = async (
-  src: string,
-  decryptContent: (buf: ArrayBuffer) => Promise<Blob>
-): Promise<Blob> => {
-  const encryptedContent = await downloadMedia(src);
-  const decryptedContent = await decryptContent(await encryptedContent.arrayBuffer());
+type RateLimitFailure = {
+  readonly code?: unknown;
+  readonly httpStatus?: unknown;
+  readonly retryAfterMs?: unknown;
+  readonly data?: unknown;
+  readonly getRetryAfterMs?: unknown;
+};
 
-  return decryptedContent;
+const rateLimitFailure = (value: unknown): RateLimitFailure | undefined =>
+  typeof value === 'object' && value !== null ? (value as RateLimitFailure) : undefined;
+
+const finiteDelay = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const retryDelay = (failure: RateLimitFailure): number => {
+  const direct = finiteDelay(failure.retryAfterMs);
+  if (direct !== undefined) return direct;
+  if (typeof failure.getRetryAfterMs === 'function') {
+    try {
+      const legacy = finiteDelay(failure.getRetryAfterMs());
+      if (legacy !== undefined) return legacy;
+    } catch {
+      // Legacy raw SDK failures fall through to plain data or the default delay.
+    }
+  }
+  if (typeof failure.data === 'object' && failure.data !== null) {
+    const legacyData = finiteDelay((failure.data as { retry_after_ms?: unknown }).retry_after_ms);
+    if (legacyData !== undefined) return legacyData;
+  }
+  return 3000;
 };
 
 export const rateLimitedActions = async <T, R = void>(
@@ -328,20 +157,25 @@ export const rateLimitedActions = async <T, R = void>(
     });
 
   const performAction = async (dataItem: T, index: number) => {
-    const [err] = await to<R, MatrixError>(callback(dataItem, index));
+    const [err] = await to<R, unknown>(callback(dataItem, index));
+    const failure = rateLimitFailure(err);
+    const rateLimited =
+      err instanceof CoreError
+        ? err.code === 'rate-limited' || err.httpStatus === 429
+        : failure?.httpStatus === 429;
 
-    if (err?.httpStatus === 429) {
-      if (retryCount === maxRetryCount) {
-        return;
-      }
-
-      const waitMS = err.getRetryAfterMs() ?? 3000;
-      actionInterval = waitMS * 1.5;
-      await sleepForMs(waitMS);
-      retryCount += 1;
-
-      await performAction(dataItem, index);
+    if (!rateLimited) {
+      if (err instanceof CoreError) throw err;
+      return;
     }
+    if (!failure || retryCount === maxRetryCount) return;
+
+    const waitMS = retryDelay(failure);
+    actionInterval = waitMS * 1.5;
+    await sleepForMs(waitMS);
+    retryCount += 1;
+
+    await performAction(dataItem, index);
   };
 
   for (let i = 0; i < data.length; i += 1) {

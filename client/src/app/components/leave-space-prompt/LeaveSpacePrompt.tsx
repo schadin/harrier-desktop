@@ -16,9 +16,11 @@ import {
   Button,
   Spinner,
 } from 'folds';
-import { MatrixError } from 'matrix-js-sdk';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+
+import type { CoreError, HarrierCore } from '@harrier/core';
+import { useCore } from '../../hooks/useCore';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
+import { unwrapCoreResult } from '../../utils/coreRoomActions';
 import { stopPropagation } from '../../utils/keyboard';
 
 type LeaveSpacePromptProps = {
@@ -26,13 +28,21 @@ type LeaveSpacePromptProps = {
   onDone: () => void;
   onCancel: () => void;
 };
-export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptProps) {
-  const mx = useMatrixClient();
 
-  const [leaveState, leaveRoom] = useAsyncCallback<undefined, MatrixError, []>(
+export const leaveSpace = (core: HarrierCore, roomId: string): Promise<void> =>
+  unwrapCoreResult(core.rooms.leave(roomId));
+
+export const notifyOnLeaveSpaceSuccess = (status: AsyncStatus, onDone: () => void): void => {
+  if (status === AsyncStatus.Success) onDone();
+};
+
+export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptProps) {
+  const core = useCore();
+
+  const [leaveState, leaveRoom] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      mx.leave(roomId);
-    }, [mx, roomId])
+      await leaveSpace(core, roomId);
+    }, [core, roomId])
   );
 
   const handleLeave = () => {
@@ -40,10 +50,8 @@ export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptP
   };
 
   useEffect(() => {
-    if (leaveState.status === AsyncStatus.Success) {
-      onDone();
-    }
-  }, [leaveState, onDone]);
+    notifyOnLeaveSpaceSuccess(leaveState.status, onDone);
+  }, [leaveState.status, onDone]);
 
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>

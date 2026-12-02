@@ -20,9 +20,9 @@ import FocusTrap from 'focus-trap-react';
 import { PageHeader } from '../../components/page';
 import { useSetSetting } from '../../state/hooks/settings';
 import { settingsAtom } from '../../state/settings';
-import { useRoomAvatar, useRoomName } from '../../hooks/useRoomMeta';
-import { useSpace } from '../../hooks/useSpace';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCoreRoomMeta } from '../../hooks/useCoreRoomMeta';
+import { useRequiredCoreSpace } from '../../hooks/useSpace';
+import { getSafeSessionUserId, useCoreSession } from '../../hooks/useCoreSession';
 import { RoomAvatar } from '../../components/room-avatar';
 import { nameInitials } from '../../utils/common';
 import * as css from './LobbyHeader.css';
@@ -32,7 +32,7 @@ import { LeaveSpacePrompt } from '../../components/leave-space-prompt';
 import { stopPropagation } from '../../utils/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../../hooks/useScreenSize';
 import { BackRouteHandler } from '../../components/BackRouteHandler';
-import { mxcUrlToHttp } from '../../utils/matrix';
+import { toMediaRef, useMediaUrl } from '../../utils/coreMedia';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
 import { useOpenSpaceSettings } from '../../state/hooks/spaceSettings';
 import { useRoomCreators } from '../../hooks/useRoomCreators';
@@ -48,12 +48,12 @@ type LobbyMenuProps = {
 };
 const LobbyMenu = forwardRef<HTMLDivElement, LobbyMenuProps>(
   ({ powerLevels, requestClose }, ref) => {
-    const mx = useMatrixClient();
-    const space = useSpace();
+    const session = useCoreSession();
+    const space = useRequiredCoreSpace();
     const creators = useRoomCreators(space);
 
     const permissions = useRoomPermissions(creators, powerLevels);
-    const canInvite = permissions.action('invite', mx.getSafeUserId());
+    const canInvite = permissions.action('invite', getSafeSessionUserId(session));
     const openSpaceSettings = useOpenSpaceSettings();
 
     const [invitePrompt, setInvitePrompt] = useState(false);
@@ -71,7 +71,7 @@ const LobbyMenu = forwardRef<HTMLDivElement, LobbyMenuProps>(
       <Menu ref={ref} style={{ maxWidth: toRem(160), width: '100vw' }}>
         {invitePrompt && (
           <InviteUserPrompt
-            room={space}
+            roomId={space.roomId}
             requestClose={() => {
               setInvitePrompt(false);
               requestClose();
@@ -143,9 +143,8 @@ type LobbyHeaderProps = {
   powerLevels: IPowerLevels;
 };
 export function LobbyHeader({ showProfile, powerLevels }: LobbyHeaderProps) {
-  const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
-  const space = useSpace();
+  const space = useRequiredCoreSpace();
   const setPeopleDrawer = useSetSetting(settingsAtom, 'isPeopleDrawer');
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const [sortMenuAnchor, setSortMenuAnchor] = useState<RectCords>();
@@ -153,11 +152,11 @@ export function LobbyHeader({ showProfile, powerLevels }: LobbyHeaderProps) {
   const setSpaceRoomSort = useSetSpaceRoomSort();
   const screenSize = useScreenSizeContext();
 
-  const name = useRoomName(space);
-  const avatarMxc = useRoomAvatar(space);
-  const avatarUrl = avatarMxc
-    ? mxcUrlToHttp(mx, avatarMxc, useAuthentication, 96, 96, 'crop') ?? undefined
-    : undefined;
+  const { name, avatarMxc } = useCoreRoomMeta(space.roomId);
+  const avatarUrl =
+    useMediaUrl(toMediaRef(avatarMxc ?? '', { width: 96, height: 96, resizeMethod: 'crop' }), {
+      useAuthentication,
+    }) ?? undefined;
 
   const handleOpenMenu: MouseEventHandler<HTMLButtonElement> = (evt) => {
     setMenuAnchor(evt.currentTarget.getBoundingClientRect());

@@ -1,6 +1,6 @@
 import React, { forwardRef, MouseEventHandler, useEffect, useMemo } from 'react';
-import { MatrixError, Room } from 'matrix-js-sdk';
-import { IHierarchyRoom } from 'matrix-js-sdk/lib/@types/spaces';
+import { CoreError } from '@harrier/core';
+import type { PublicRoomView } from '@harrier/core';
 import { Box, config, Text } from 'folds';
 import {
   HierarchyItem,
@@ -9,7 +9,6 @@ import {
   useFetchSpaceHierarchyLevel,
 } from '../../hooks/useSpaceHierarchy';
 import { IPowerLevels } from '../../hooks/usePowerLevels';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { SpaceItemCard } from './SpaceItem';
 import { AfterItemDropTarget, CanDropCallback } from './DnD';
 import { HierarchyItemMenu } from './HierarchyItemMenu';
@@ -18,9 +17,10 @@ import { RoomType, StateEvent } from '../../../types/matrix/room';
 import { SequenceCard } from '../../components/sequence-card';
 import { getRoomCreatorsForRoomId } from '../../hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from '../../hooks/useRoomPermissions';
+import { useCore } from '../../hooks/useCore';
 
 type SpaceHierarchyProps = {
-  summary: IHierarchyRoom | undefined;
+  summary: PublicRoomView | undefined;
   spaceItem: HierarchyItemSpace;
   roomItems?: HierarchyItemRoom[];
   allJoinedRooms: Set<string>;
@@ -35,10 +35,9 @@ type SpaceHierarchyProps = {
   disabledReorder?: boolean;
   disabledRoomReorder?: boolean;
   nextSpaceId?: string;
-  getRoom: (roomId: string) => Room | undefined;
   pinned: boolean;
   togglePinToSidebar: (roomId: string) => void;
-  onSpacesFound: (spaceItems: IHierarchyRoom[]) => void;
+  onSpacesFound: (spaceItems: PublicRoomView[]) => void;
   onOpenRoom: MouseEventHandler<HTMLButtonElement>;
 };
 export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
@@ -59,7 +58,6 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
       disabledReorder,
       disabledRoomReorder,
       nextSpaceId,
-      getRoom,
       pinned,
       togglePinToSidebar,
       onOpenRoom,
@@ -67,22 +65,23 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
     },
     ref
   ) => {
-    const mx = useMatrixClient();
+    const core = useCore();
+    const userId = core.auth.session.getSnapshot().value?.userId ?? '';
 
     const { fetching, error, rooms } = useFetchSpaceHierarchyLevel(spaceItem.roomId, true);
 
     const subspaces = useMemo(() => {
-      const s: Map<string, IHierarchyRoom> = new Map();
+      const s: Map<string, PublicRoomView> = new Map();
       rooms.forEach((r) => {
-        if (r.room_type === RoomType.Space) {
-          s.set(r.room_id, r);
+        if (r.roomType === RoomType.Space) {
+          s.set(r.roomId, r);
         }
       });
       return s;
     }, [rooms]);
 
     const spacePowerLevels = roomsPowerLevels.get(spaceItem.roomId);
-    const spaceCreators = getRoomCreatorsForRoomId(mx, spaceItem.roomId);
+    const spaceCreators = getRoomCreatorsForRoomId(core, spaceItem.roomId);
     const spacePermissions =
       spacePowerLevels && getRoomPermissionsAPI(spaceCreators, spacePowerLevels);
 
@@ -91,7 +90,7 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
 
     const { parentId } = spaceItem;
     const parentPowerLevels = parentId ? roomsPowerLevels.get(parentId) : undefined;
-    const parentCreators = parentId ? getRoomCreatorsForRoomId(mx, parentId) : undefined;
+    const parentCreators = parentId ? getRoomCreatorsForRoomId(core, parentId) : undefined;
     const parentPermissions =
       parentCreators &&
       parentPowerLevels &&
@@ -102,10 +101,10 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
     }, [subspaces, onSpacesFound]);
 
     let childItems = roomItems?.filter((i) => !subspaces.has(i.roomId));
-    if (!spacePermissions?.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())) {
+    if (!spacePermissions?.stateEvent(StateEvent.SpaceChild, userId)) {
       // hide unknown rooms for normal user
       childItems = childItems?.filter((i) => {
-        const forbidden = error instanceof MatrixError ? error.errcode === 'M_FORBIDDEN' : false;
+        const forbidden = error instanceof CoreError ? error.errcode === 'M_FORBIDDEN' : false;
         const inaccessibleRoom = !rooms.get(i.roomId) && !fetching && (error ? forbidden : true);
         return !inaccessibleRoom;
       });
@@ -121,11 +120,10 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
           categoryId={categoryId}
           closed={closed}
           handleClose={handleClose}
-          getRoom={getRoom}
-          canEditChild={!!spacePermissions?.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())}
+          canEditChild={!!spacePermissions?.stateEvent(StateEvent.SpaceChild, userId)}
           canReorder={
             parentPowerLevels && !disabledReorder && parentPermissions
-              ? parentPermissions.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())
+              ? parentPermissions.stateEvent(StateEvent.SpaceChild, userId)
               : false
           }
           options={
@@ -135,9 +133,7 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
                 item={{ ...spaceItem, parentId }}
                 powerLevels={spacePowerLevels}
                 joined={allJoinedRooms.has(spaceItem.roomId)}
-                canEditChild={
-                  !!parentPermissions?.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())
-                }
+                canEditChild={!!parentPermissions?.stateEvent(StateEvent.SpaceChild, userId)}
                 pinned={pinned}
                 onTogglePin={togglePinToSidebar}
               />
@@ -177,9 +173,9 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
                   summary={roomSummary}
                   dm={mDirects.has(roomItem.roomId)}
                   onOpen={onOpenRoom}
-                  getRoom={getRoom}
+                  joined={allJoinedRooms.has(roomItem.roomId)}
                   canReorder={
-                    !!spacePermissions?.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId()) &&
+                    !!spacePermissions?.stateEvent(StateEvent.SpaceChild, userId) &&
                     !disabledReorder &&
                     !disabledRoomReorder
                   }
@@ -188,9 +184,7 @@ export const SpaceHierarchy = forwardRef<HTMLDivElement, SpaceHierarchyProps>(
                       item={roomItem}
                       powerLevels={roomPowerLevels}
                       joined={allJoinedRooms.has(roomItem.roomId)}
-                      canEditChild={
-                        !!spacePermissions?.stateEvent(StateEvent.SpaceChild, mx.getSafeUserId())
-                      }
+                      canEditChild={!!spacePermissions?.stateEvent(StateEvent.SpaceChild, userId)}
                     />
                   }
                   after={

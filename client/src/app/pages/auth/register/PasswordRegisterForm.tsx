@@ -10,16 +10,9 @@ import {
   Text,
   color,
 } from 'folds';
-import React, { ChangeEventHandler, useCallback, useMemo, useState } from 'react';
-import {
-  AuthDict,
-  AuthType,
-  IAuthData,
-  MatrixError,
-  RegisterRequest,
-  UIAFlow,
-  createClient,
-} from 'matrix-js-sdk';
+import React, { ChangeEventHandler, useCallback, useState } from 'react';
+import type { CoreError } from '@harrier/core';
+import type { AuthData, AuthDict, UIAFlow } from '../../../../types/matrix/uia';
 import { PasswordInput } from '../../../components/password-input';
 import {
   getLoginTermUrl,
@@ -44,12 +37,14 @@ import { ConfirmPasswordMatch } from '../../../components/ConfirmPasswordMatch';
 import { UIAFlowOverlay } from '../../../components/UIAFlowOverlay';
 import { RequestEmailTokenCallback, RequestEmailTokenResponse } from '../../../hooks/types';
 
+export type RegisterRequestData = { type?: string; [key: string]: unknown };
+
 export const SUPPORTED_REGISTER_STAGES = [
-  AuthType.RegistrationToken,
-  AuthType.Terms,
-  AuthType.Recaptcha,
-  AuthType.Email,
-  AuthType.Dummy,
+  'm.login.registration_token',
+  'm.login.terms',
+  'm.login.recaptcha',
+  'm.login.email.identity',
+  'm.login.dummy',
 ];
 type RegisterFormInputs = {
   usernameInput: HTMLInputElement;
@@ -69,13 +64,13 @@ type FormData = {
   clientSecret: string;
 };
 
-const pickStages = (uiaFlows: UIAFlow[], formData: FormData): string[] => {
+const pickStages = (uiaFlows: readonly UIAFlow[], formData: FormData): string[] => {
   const pickedStages: string[] = [];
-  if (formData.token) pickedStages.push(AuthType.RegistrationToken);
-  if (formData.email) pickedStages.push(AuthType.Email);
-  if (formData.terms) pickedStages.push(AuthType.Terms);
-  if (hasStageInFlows(uiaFlows, AuthType.Recaptcha)) {
-    pickedStages.push(AuthType.Recaptcha);
+  if (formData.token) pickedStages.push('m.login.registration_token');
+  if (formData.email) pickedStages.push('m.login.email.identity');
+  if (formData.terms) pickedStages.push('m.login.terms');
+  if (hasStageInFlows(uiaFlows, 'm.login.recaptcha')) {
+    pickedStages.push('m.login.recaptcha');
   }
 
   return pickedStages;
@@ -84,10 +79,10 @@ const pickStages = (uiaFlows: UIAFlow[], formData: FormData): string[] => {
 type RegisterUIAFlowProps = {
   formData: FormData;
   flow: UIAFlow;
-  authData: IAuthData;
-  registerEmailState: AsyncState<RequestEmailTokenResponse, MatrixError>;
+  authData: AuthData;
+  registerEmailState: AsyncState<RequestEmailTokenResponse, CoreError>;
   registerEmail: RequestEmailTokenCallback;
-  onRegister: (registerReqData: RegisterRequest) => void;
+  onRegister: (registerReqData: RegisterRequestData) => void;
 };
 function RegisterUIAFlow({
   formData,
@@ -126,7 +121,7 @@ function RegisterUIAFlow({
       stepCount={flow.stages.length}
       onCancel={handleCancel}
     >
-      {stageToComplete.type === AuthType.RegistrationToken && (
+      {stageToComplete.type === 'm.login.registration_token' && (
         <RegistrationTokenStageDialog
           token={formData.token}
           stageData={stageToComplete}
@@ -134,21 +129,21 @@ function RegisterUIAFlow({
           onCancel={handleCancel}
         />
       )}
-      {stageToComplete.type === AuthType.Terms && (
+      {stageToComplete.type === 'm.login.terms' && (
         <AutoTermsStageDialog
           stageData={stageToComplete}
           submitAuthDict={handleAuthDict}
           onCancel={handleCancel}
         />
       )}
-      {stageToComplete.type === AuthType.Recaptcha && (
+      {stageToComplete.type === 'm.login.recaptcha' && (
         <ReCaptchaStageDialog
           stageData={stageToComplete}
           submitAuthDict={handleAuthDict}
           onCancel={handleCancel}
         />
       )}
-      {stageToComplete.type === AuthType.Email && (
+      {stageToComplete.type === 'm.login.email.identity' && (
         <EmailStageDialog
           email={formData.email}
           clientSecret={formData.clientSecret}
@@ -159,7 +154,7 @@ function RegisterUIAFlow({
           onCancel={handleCancel}
         />
       )}
-      {stageToComplete.type === AuthType.Dummy && (
+      {stageToComplete.type === 'm.login.dummy' && (
         <AutoDummyStageDialog
           stageData={stageToComplete}
           submitAuthDict={handleAuthDict}
@@ -171,8 +166,8 @@ function RegisterUIAFlow({
 }
 
 type PasswordRegisterFormProps = {
-  authData: IAuthData;
-  uiaFlows: UIAFlow[];
+  authData: AuthData;
+  uiaFlows: readonly UIAFlow[];
   defaultUsername?: string;
   defaultEmail?: string;
   defaultRegisterToken?: string;
@@ -186,20 +181,19 @@ export function PasswordRegisterForm({
 }: PasswordRegisterFormProps) {
   const serverDiscovery = useAutoDiscoveryInfo();
   const baseUrl = serverDiscovery['m.homeserver'].base_url;
-  const mx = useMemo(() => createClient({ baseUrl }), [baseUrl]);
   const params = useUIAParams(authData);
   const termUrl = getLoginTermUrl(params);
   const [formData, setFormData] = useState<FormData>();
 
   const [ongoingFlow, setOngoingFlow] = useState<UIAFlow>();
 
-  const [registerEmailState, registerEmail] = useRegisterEmail(mx);
+  const [registerEmailState, registerEmail] = useRegisterEmail(baseUrl);
 
   const [registerState, handleRegister] = useAsyncCallback<
     RegisterResult,
-    MatrixError,
-    [RegisterRequest]
-  >(useCallback(async (registerReqData) => register(mx, registerReqData), [mx]));
+    CoreError,
+    [RegisterRequestData]
+  >(useCallback(async (registerReqData) => register(baseUrl, registerReqData), [baseUrl]));
   const [ongoingAuthData, customRegisterResp] =
     registerState.status === AsyncStatus.Success ? registerState.data : [];
   const registerError =
@@ -238,7 +232,9 @@ export function PasswordRegisterForm({
       token,
       email,
       terms,
-      clientSecret: mx.generateClientSecret(),
+      clientSecret: Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) =>
+        value.toString(16).padStart(2, '0')
+      ).join(''),
     };
     const pickedStages = pickStages(uiaFlows, fData);
     const pickedFlow = getUIAFlowForStages(uiaFlows, pickedStages);
@@ -298,7 +294,7 @@ export function PasswordRegisterForm({
                 {registerError?.errcode === RegisterError.PasswordWeak && (
                   <FieldError
                     message={
-                      registerError.data.error ??
+                      (registerError.data as { error?: string })?.error ??
                       'Weak Password. Password rejected by server please choosing more strong Password.'
                     }
                   />
@@ -306,7 +302,7 @@ export function PasswordRegisterForm({
                 {registerError?.errcode === RegisterError.PasswordShort && (
                   <FieldError
                     message={
-                      registerError.data.error ??
+                      (registerError.data as { error?: string })?.error ??
                       'Short Password. Password rejected by server please choosing more long Password.'
                     }
                   />
@@ -330,10 +326,10 @@ export function PasswordRegisterForm({
             </>
           )}
         </ConfirmPasswordMatch>
-        {hasStageInFlows(uiaFlows, AuthType.RegistrationToken) && (
+        {hasStageInFlows(uiaFlows, 'm.login.registration_token') && (
           <Box direction="Column" gap="100">
             <Text as="label" size="L400" priority="300">
-              {requiredStageInFlows(uiaFlows, AuthType.RegistrationToken)
+              {requiredStageInFlows(uiaFlows, 'm.login.registration_token')
                 ? 'Registration Token'
                 : 'Registration Token (Optional)'}
             </Text>
@@ -342,15 +338,17 @@ export function PasswordRegisterForm({
               defaultValue={defaultRegisterToken}
               name="tokenInput"
               size="500"
-              required={requiredStageInFlows(uiaFlows, AuthType.RegistrationToken)}
+              required={requiredStageInFlows(uiaFlows, 'm.login.registration_token')}
               outlined
             />
           </Box>
         )}
-        {hasStageInFlows(uiaFlows, AuthType.Email) && (
+        {hasStageInFlows(uiaFlows, 'm.login.email.identity') && (
           <Box direction="Column" gap="100">
             <Text as="label" size="L400" priority="300">
-              {requiredStageInFlows(uiaFlows, AuthType.Email) ? 'Email' : 'Email (Optional)'}
+              {requiredStageInFlows(uiaFlows, 'm.login.email.identity')
+                ? 'Email'
+                : 'Email (Optional)'}
             </Text>
             <Input
               variant="Background"
@@ -358,13 +356,13 @@ export function PasswordRegisterForm({
               name="emailInput"
               type="email"
               size="500"
-              required={requiredStageInFlows(uiaFlows, AuthType.Email)}
+              required={requiredStageInFlows(uiaFlows, 'm.login.email.identity')}
               outlined
             />
           </Box>
         )}
 
-        {hasStageInFlows(uiaFlows, AuthType.Terms) && termUrl && (
+        {hasStageInFlows(uiaFlows, 'm.login.terms') && termUrl && (
           <Box alignItems="Center" gap="200">
             <Checkbox name="termsInput" size="300" variant="Primary" required />
             <Text size="T300">
@@ -386,7 +384,12 @@ export function PasswordRegisterForm({
           <FieldError message="Failed to register. Invalid request." />
         )}
         {registerError?.errcode === RegisterError.Unknown && (
-          <FieldError message={registerError.data.error ?? 'Failed to register. Unknown Reason.'} />
+          <FieldError
+            message={
+              (registerError.data as { error?: string })?.error ??
+              'Failed to register. Unknown Reason.'
+            }
+          />
         )}
         <span data-spacing-node />
         <Button variant="Primary" size="500" type="submit">

@@ -19,32 +19,35 @@ import {
   PopOut,
   RectCords,
 } from 'folds';
-import { Direction, MatrixError } from 'matrix-js-sdk';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { CoreError } from '@harrier/core';
+import { useCore } from '../../../hooks/useCore';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import { stopPropagation } from '../../../utils/keyboard';
 import { useAlive } from '../../../hooks/useAlive';
 import { useStateEvent } from '../../../hooks/useStateEvent';
-import { useRoom } from '../../../hooks/useRoom';
+import { useRoomId } from '../../../hooks/useRoom';
 import { StateEvent } from '../../../../types/matrix/room';
 import { getToday, getYesterday, timeDayMonthYear, timeHourMinute } from '../../../utils/time';
 import { DatePicker, TimePicker } from '../../../components/time-date';
 import { useSetting } from '../../../state/hooks/settings';
 import { settingsAtom } from '../../../state/settings';
+import { findCoreTimelineEvent } from './jumpToTime';
+
+const TIMELINE_PAGE_SIZE = 80;
 
 type JumpToTimeProps = {
   onCancel: () => void;
   onSubmit: (eventId: string) => void;
 };
 export function JumpToTime({ onCancel, onSubmit }: JumpToTimeProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const core = useCore();
+  const roomId = useRoomId();
   const alive = useAlive();
-  const createStateEvent = useStateEvent(room, StateEvent.RoomCreate);
+  const createStateEvent = useStateEvent({ roomId }, StateEvent.RoomCreate);
 
   const todayTs = getToday();
   const yesterdayTs = getYesterday();
-  const createTs = useMemo(() => createStateEvent?.getTs() ?? 0, [createStateEvent]);
+  const createTs = useMemo(() => createStateEvent?.timestamp ?? 0, [createStateEvent]);
   const [ts, setTs] = useState(() => Date.now());
 
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
@@ -67,13 +70,30 @@ export function JumpToTime({ onCancel, onSubmit }: JumpToTimeProps) {
   };
   const handleBeginning = () => setTs(createTs);
 
-  const [timestampState, timestampToEvent] = useAsyncCallback<string, MatrixError, [number]>(
+  const [timestampState, timestampToEvent] = useAsyncCallback<string, CoreError, [number]>(
     useCallback(
       async (newTs) => {
-        const result = await mx.timestampToEvent(room.roomId, newTs, Direction.Forward);
-        return result.event_id;
+        let previousFirstEventId: string | undefined;
+        for (;;) {
+          const timeline = core.timeline.timeline(roomId).getSnapshot().value;
+          if (timeline.items.length > 0) {
+            const event = findCoreTimelineEvent(timeline.items, newTs);
+            if (!event) throw new CoreError('not-found', `No event found in ${roomId}`);
+            if (event.timestamp >= newTs || !timeline.hasBackwardHistory) return event.eventId;
+            if (event.eventId === previousFirstEventId) {
+              throw new CoreError('not-found', `No event found at or after ${newTs} in ${roomId}`);
+            }
+            previousFirstEventId = event.eventId;
+          } else if (!timeline.hasBackwardHistory) {
+            throw new CoreError('not-found', `No event found in ${roomId}`);
+          }
+
+          // eslint-disable-next-line no-await-in-loop -- pagination depends on the previous page
+          const result = await core.timeline.paginateBackward(roomId, TIMELINE_PAGE_SIZE);
+          if (!result.ok) throw result.error;
+        }
       },
-      [mx, room]
+      [core, roomId]
     )
   );
 

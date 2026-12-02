@@ -1,5 +1,5 @@
 import { ReactNode } from 'react';
-import { UIAFlow } from 'matrix-js-sdk';
+import type { UIAFlow } from '../../types/matrix/uia';
 import { useSupportedUIAFlows } from '../hooks/useUIAFlows';
 
 export function SupportedUIAFlowsLoader({
@@ -7,9 +7,9 @@ export function SupportedUIAFlowsLoader({
   supportedStages,
   children,
 }: {
-  supportedStages: string[];
-  flows: UIAFlow[];
-  children: (supportedFlows: UIAFlow[]) => ReactNode;
+  supportedStages: readonly string[];
+  flows: readonly UIAFlow[];
+  children: (supportedFlows: readonly UIAFlow[]) => ReactNode;
 }) {
   const supportedFlows = useSupportedUIAFlows(flows, supportedStages);
 

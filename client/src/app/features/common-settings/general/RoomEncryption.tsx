@@ -16,16 +16,18 @@ import {
   Text,
 } from 'folds';
 import React, { useCallback, useState } from 'react';
-import { MatrixError } from 'matrix-js-sdk';
+
 import FocusTrap from 'focus-trap-react';
+import type { CoreError } from '@harrier/core';
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../../room-settings/styles.css';
 import { SettingTile } from '../../../components/setting-tile';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { useCore } from '../../../hooks/useCore';
+import { sendRoomState, useCoreRoomState } from '../../../hooks/useCoreRoomState';
 import { StateEvent } from '../../../../types/matrix/room';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
-import { useRoom } from '../../../hooks/useRoom';
-import { useStateEvent } from '../../../hooks/useStateEvent';
+import { useRoomId } from '../../../hooks/useRoom';
 import { stopPropagation } from '../../../utils/keyboard';
 import { RoomPermissionsAPI } from '../../../hooks/useRoomPermissions';
 
@@ -35,21 +37,20 @@ type RoomEncryptionProps = {
   permissions: RoomPermissionsAPI;
 };
 export function RoomEncryption({ permissions }: RoomEncryptionProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const session = useCoreSession();
+  const core = useCore();
+  const roomId = useRoomId();
 
-  const canEnable = permissions.stateEvent(StateEvent.RoomEncryption, mx.getSafeUserId());
-  const content = useStateEvent(room, StateEvent.RoomEncryption)?.getContent<{
-    algorithm: string;
-  }>();
+  const canEnable = permissions.stateEvent(StateEvent.RoomEncryption, session?.userId ?? '');
+  const content = useCoreRoomState({ roomId }, StateEvent.RoomEncryption);
   const enabled = content?.algorithm === ROOM_ENC_ALGO;
 
   const [enableState, enable] = useAsyncCallback(
     useCallback(async () => {
-      await mx.sendStateEvent(room.roomId, StateEvent.RoomEncryption as any, {
+      await sendRoomState(core, roomId, StateEvent.RoomEncryption, {
         algorithm: ROOM_ENC_ALGO,
       });
-    }, [mx, room.roomId])
+    }, [core, roomId])
   );
 
   const enabling = enableState.status === AsyncStatus.Loading;
@@ -97,7 +98,7 @@ export function RoomEncryption({ permissions }: RoomEncryptionProps) {
       >
         {enableState.status === AsyncStatus.Error && (
           <Text style={{ color: color.Critical.Main }} size="T200">
-            {(enableState.error as MatrixError).message}
+            {(enableState.error as CoreError).message}
           </Text>
         )}
         {prompt && (

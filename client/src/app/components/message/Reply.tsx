@@ -1,15 +1,16 @@
 import { Box, Icon, Icons, Text, as, color, toRem } from 'folds';
-import { EventTimelineSet, Room } from 'matrix-js-sdk';
-import React, { MouseEventHandler, ReactNode, useCallback, useMemo } from 'react';
+import React, { MouseEventHandler, ReactNode, useMemo } from 'react';
 import classNames from 'classnames';
-import { getMemberDisplayName, trimReplyFromBody } from '../../utils/room';
+import type { TimelineItem } from '@harrier/core';
+import { trimReplyFromBody } from '../../utils/room';
 import { getMxIdLocalPart } from '../../utils/matrix';
 import { LinePlaceholder } from './placeholder';
 import { randomNumberBetween } from '../../utils/common';
 import * as css from './Reply.css';
 import { MessageBadEncryptedContent, MessageDeletedContent, MessageFailedContent } from './content';
 import { scaleSystemEmoji } from '../../plugins/react-custom-html-parser';
-import { useRoomEvent } from '../../hooks/useRoomEvent';
+import { useCoreEvent } from '../../hooks/useCoreTimeline';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
 import colorMXID from '../../../util/colorMXID';
 import { GetMemberPowerTag } from '../../hooks/useMemberPowerTag';
 
@@ -51,10 +52,19 @@ export const ThreadIndicator = as<'div'>(({ ...props }, ref) => (
   </Box>
 ));
 
+const itemBody = (item: TimelineItem | undefined): string | undefined => {
+  if (!item) return undefined;
+  if (item.kind === 'message' || item.kind === 'state' || item.kind === 'sticker') {
+    const { body } = item.content as { body?: unknown };
+    return typeof body === 'string' ? body : undefined;
+  }
+  return undefined;
+};
+
 type ReplyProps = {
-  room: Room;
-  timelineSet?: EventTimelineSet | undefined;
+  roomId: string;
   replyEventId: string;
+  replyItem?: TimelineItem | undefined;
   threadRootId?: string | undefined;
   onClick?: MouseEventHandler | undefined;
   getMemberPowerTag?: GetMemberPowerTag;
@@ -65,9 +75,9 @@ type ReplyProps = {
 export const Reply = as<'div', ReplyProps>(
   (
     {
-      room,
-      timelineSet,
+      roomId,
       replyEventId,
+      replyItem,
       threadRootId,
       onClick,
       getMemberPowerTag,
@@ -78,27 +88,39 @@ export const Reply = as<'div', ReplyProps>(
     ref
   ) => {
     const placeholderWidth = useMemo(() => randomNumberBetween(40, 400), []);
-    const getFromLocalTimeline = useCallback(
-      () => timelineSet?.findEventById(replyEventId),
-      [timelineSet, replyEventId]
-    );
-    const replyEvent = useRoomEvent(room, replyEventId, getFromLocalTimeline);
+    const members = useRoomMembers(roomId);
+    // Без replyItem (поиск, закрепы, уведомления) событие резолвится
+    // через core (`timeline.event`), а не через SDK-фетч.
+    const fetchedItem = useCoreEvent(roomId, replyEventId, !replyItem);
+    const resolvedItem = replyItem ?? fetchedItem ?? undefined;
 
-    const { body } = replyEvent?.getContent() ?? {};
-    const sender = replyEvent?.getSender();
+    const body = itemBody(resolvedItem);
+    const sender = resolvedItem?.sender;
     const powerTag = sender ? getMemberPowerTag?.(sender) : undefined;
     const tagColor = powerTag?.color ? accessibleTagColors?.get(powerTag.color) : undefined;
 
+    const rawDisplayName = sender
+      ? members.find((member) => member.userId === sender)?.rawDisplayName
+      : undefined;
+    let senderName: string | undefined;
+    if (sender) {
+      senderName =
+        rawDisplayName !== undefined && rawDisplayName !== sender
+          ? rawDisplayName
+          : getMxIdLocalPart(sender);
+    }
+
     const usernameColor = legacyUsernameColor ? colorMXID(sender ?? replyEventId) : tagColor;
 
-    const fallbackBody = replyEvent?.isRedacted() ? (
-      <MessageDeletedContent />
-    ) : (
-      <MessageFailedContent />
-    );
+    const isRedacted = resolvedItem?.kind === 'redacted';
+    const fallbackBody = isRedacted ? <MessageDeletedContent /> : <MessageFailedContent />;
 
-    const badEncryption = replyEvent?.getContent().msgtype === 'm.bad.encrypted';
+    const badEncryption = resolvedItem?.kind === 'encrypted';
     const bodyJSX = body ? scaleSystemEmoji(trimReplyFromBody(body)) : fallbackBody;
+
+    // null от useCoreEvent — событие не найдено: показываем fallback,
+    // undefined — ещё грузим: показываем placeholder.
+    const hasReply = replyItem !== undefined || fetchedItem !== undefined;
 
     return (
       <Box direction="Row" gap="200" alignItems="Center" {...props} ref={ref}>
@@ -111,14 +133,14 @@ export const Reply = as<'div', ReplyProps>(
           username={
             sender && (
               <Text size="T300" truncate>
-                <b>{getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender)}</b>
+                <b>{senderName}</b>
               </Text>
             )
           }
           data-event-id={replyEventId}
           onClick={onClick}
         >
-          {replyEvent !== undefined ? (
+          {hasReply ? (
             <Text size="T300" truncate>
               {badEncryption ? <MessageBadEncryptedContent /> : bodyJSX}
             </Text>

@@ -1,12 +1,14 @@
 import React, { useCallback, useState } from 'react';
 import { Box, Button, config, Menu, Spinner, Text } from 'folds';
-import { AuthDict, IMyDevice, MatrixError } from 'matrix-js-sdk';
+import type { CoreError, DeviceView, JsonObject } from '@harrier/core';
+import type { AuthDict } from '../../../../types/matrix/uia';
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../styles.css';
 import { ActionUIA, ActionUIAFlowsLoader } from '../../../components/ActionUIA';
 import { DeviceDeleteBtn, DeviceTile } from './DeviceTile';
 import { AsyncState, AsyncStatus, useAsync } from '../../../hooks/useAsyncCallback';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { useCore } from '../../../hooks/useCore';
 import { useUIAMatrixError } from '../../../hooks/useUIAFlows';
 import { DeviceVerificationStatus } from '../../../components/DeviceVerificationStatus';
 import { VerifyOtherDeviceTile } from './Verification';
@@ -17,13 +19,13 @@ import { useAccountManagementActions } from '../../../hooks/useAccountManagement
 import { SettingTile } from '../../../components/setting-tile';
 
 type OtherDevicesProps = {
-  devices: IMyDevice[];
+  devices: DeviceView[];
   refreshDeviceList: () => Promise<void>;
   showVerification?: boolean;
 };
 export function OtherDevices({ devices, refreshDeviceList, showVerification }: OtherDevicesProps) {
-  const mx = useMatrixClient();
-  const crypto = mx.getCrypto();
+  const session = useCoreSession();
+  const core = useCore();
   const authMetadata = useAuthMetadata();
   const accountManagementActions = useAccountManagementActions();
 
@@ -69,16 +71,17 @@ export function OtherDevices({ devices, refreshDeviceList, showVerification }: O
     });
   }, []);
 
-  const [deleteState, setDeleteState] = useState<AsyncState<void, MatrixError>>({
+  const [deleteState, setDeleteState] = useState<AsyncState<void, CoreError>>({
     status: AsyncStatus.Idle,
   });
 
   const deleteDevices = useAsync(
     useCallback(
       async (authDict?: AuthDict) => {
-        await mx.deleteMultipleDevices(Array.from(deleted), authDict);
+        const result = await core.crypto.deleteDevices(Array.from(deleted), authDict as JsonObject);
+        if (!result.ok) throw result.error;
       },
-      [mx, deleted]
+      [core, deleted]
     ),
     useCallback(
       (state: typeof deleteState) => {
@@ -132,48 +135,44 @@ export function OtherDevices({ devices, refreshDeviceList, showVerification }: O
         )}
         {devices
           .sort((d1, d2) => {
-            if (!d1.last_seen_ts || !d2.last_seen_ts) return 0;
-            return d1.last_seen_ts < d2.last_seen_ts ? 1 : -1;
+            if (!d1.lastSeenTs || !d2.lastSeenTs) return 0;
+            return d1.lastSeenTs < d2.lastSeenTs ? 1 : -1;
           })
           .map((device) => (
             <SequenceCard
-              key={device.device_id}
+              key={device.deviceId}
               className={SequenceCardStyle}
-              variant={deleted.has(device.device_id) ? 'Critical' : 'SurfaceVariant'}
+              variant={deleted.has(device.deviceId) ? 'Critical' : 'SurfaceVariant'}
               direction="Column"
               gap="400"
             >
               <DeviceTile
                 device={device}
-                deleted={deleted.has(device.device_id)}
+                deleted={deleted.has(device.deviceId)}
                 refreshDeviceList={refreshDeviceList}
                 disabled={deleting}
                 options={
                   authMetadata ? (
                     <DeviceDeleteBtn
-                      deviceId={device.device_id}
+                      deviceId={device.deviceId}
                       deleted={false}
                       onDeleteToggle={handleDeleteOIDC}
                     />
                   ) : (
                     <DeviceDeleteBtn
-                      deviceId={device.device_id}
-                      deleted={deleted.has(device.device_id)}
+                      deviceId={device.deviceId}
+                      deleted={deleted.has(device.deviceId)}
                       onDeleteToggle={handleToggleDelete}
                       disabled={deleting}
                     />
                   )
                 }
               />
-              {showVerification && crypto && (
-                <DeviceVerificationStatus
-                  crypto={crypto}
-                  userId={mx.getSafeUserId()}
-                  deviceId={device.device_id}
-                >
+              {showVerification && (
+                <DeviceVerificationStatus userId={session?.userId ?? ''} deviceId={device.deviceId}>
                   {(status) =>
                     status === VerificationStatus.Unverified && (
-                      <VerifyOtherDeviceTile crypto={crypto} deviceId={device.device_id} />
+                      <VerifyOtherDeviceTile deviceId={device.deviceId} />
                     )
                   }
                 </DeviceVerificationStatus>

@@ -1,10 +1,10 @@
-import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import {
   isPermissionGranted,
   requestPermission,
   sendNotification,
   removeActive,
 } from '@tauri-apps/plugin-notification';
+import type { JsonObject } from '@harrier/core';
 
 let tauriDetected: boolean | undefined;
 
@@ -72,26 +72,36 @@ function hashStringToInt(str: string): number {
   return Math.abs(hash) % 2147483647;
 }
 
-export function extractMessagePreview(mEvent: MatrixEvent): string {
-  const content = mEvent.getContent();
-  const msgtype = content?.msgtype;
-  const body = content?.body;
+type NotificationMessageContent = {
+  msgtype?: string;
+  body?: string;
+};
 
-  if (mEvent.isRedacted()) return 'Message deleted';
+export type NotificationPreviewInput = {
+  readonly content: JsonObject;
+  readonly redacted?: boolean;
+};
 
-  if (msgtype === MsgType.Text || msgtype === MsgType.Notice) {
+export function extractMessagePreview(input: NotificationPreviewInput): string {
+  if (input.redacted) return 'Message deleted';
+
+  const content = (input.content ?? {}) as NotificationMessageContent;
+  const msgtype = typeof content.msgtype === 'string' ? content.msgtype : undefined;
+  const body = typeof content.body === 'string' ? content.body : undefined;
+
+  if (msgtype === 'm.text' || msgtype === 'm.notice') {
     return body ? truncate(body, 100) : 'Sent a message';
   }
 
-  if (msgtype === MsgType.Emote) {
+  if (msgtype === 'm.emote') {
     return body ? truncate(`* ${body}`, 100) : 'Sent an emote';
   }
 
-  if (msgtype === MsgType.Image) return 'Sent an image';
-  if (msgtype === MsgType.Video) return 'Sent a video';
-  if (msgtype === MsgType.Audio) return 'Sent an audio';
-  if (msgtype === MsgType.File) return 'Sent a file';
-  if (msgtype === MsgType.Location) return 'Sent a location';
+  if (msgtype === 'm.image') return 'Sent an image';
+  if (msgtype === 'm.video') return 'Sent a video';
+  if (msgtype === 'm.audio') return 'Sent an audio';
+  if (msgtype === 'm.file') return 'Sent a file';
+  if (msgtype === 'm.location') return 'Sent a location';
 
   if (msgtype === 'm.bad.encrypted') return 'Unable to decrypt message';
 

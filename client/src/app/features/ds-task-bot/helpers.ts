@@ -1,6 +1,5 @@
-import { IContent, MatrixClient, MatrixEvent, MsgType, Room } from 'matrix-js-sdk';
-import { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
-import { MessageEvent } from '../../../types/matrix/room';
+import type { HarrierCore, JsonObject, MemberView, TimelineItem } from '@harrier/core';
+import { type IContent, MsgType } from '../../../types/matrix/protocol';
 import { getMentionContent } from '../../utils/room';
 import { getMxIdLocalPart } from '../../utils/matrix';
 import { notifySendError } from '../../utils/send';
@@ -29,38 +28,33 @@ export const buildBotMentionContent = (body: string, mentionUserIds: string[]): 
 };
 
 export const sendBotText = async (
-  mx: MatrixClient,
+  core: HarrierCore,
   roomId: string,
   body: string,
   mentionUserIds: string[] = []
 ): Promise<string | null> => {
-  const content: RoomMessageEventContent = buildBotMentionContent(
-    body,
-    mentionUserIds
-  ) as RoomMessageEventContent;
-  try {
-    const response = await mx.sendMessage(roomId, content);
-    return response.event_id;
-  } catch (error) {
-    notifySendError(error);
+  const content = buildBotMentionContent(body, mentionUserIds) as unknown as JsonObject;
+  const result = await core.send.sendMessage(roomId, content);
+  if (!result.ok) {
+    notifySendError(result.error);
     return null;
   }
+  return result.value;
 };
 
-export const isDirectRoomWithBot = (room: Room, botMxid: string): boolean => {
+export const isDirectRoomWithBot = (members: readonly MemberView[], botMxid: string): boolean => {
   if (!botMxid) return false;
-  const joined = room
-    .getMembers()
-    .filter((member) => member.membership === 'join' || member.membership === 'invite');
+  const joined = members.filter(
+    (member) => member.membership === 'join' || member.membership === 'invite'
+  );
   return joined.length === 2 && joined.some((member) => member.userId === botMxid);
 };
 
-// Бот считается присутствующим, только если реально состоит в комнате (`join`):
-// приглашённый бот команд не получает. Помощники команд доступны лишь в таких
-// комнатах.
-export const isBotInRoom = (room: Room, botMxid: string): boolean => {
+// Бот считается присутствующим, только когда участник уже присоединился:
+// приглашённый бот команд не получает.
+export const isBotInRoom = (member: MemberView | undefined, botMxid: string): boolean => {
   if (!botMxid) return false;
-  return room.getMember(botMxid)?.membership === 'join';
+  return member?.userId === botMxid && member.membership === 'join';
 };
 
 // В личках сворачиваем служебные сообщения только в переписке с ботом; в обычных
@@ -176,7 +170,7 @@ export const buildBotCommand = (
 };
 
 export const sendBotCommand = async (
-  mx: MatrixClient,
+  core: HarrierCore,
   roomId: string,
   botMxid: string,
   dm: boolean,
@@ -184,28 +178,27 @@ export const sendBotCommand = async (
   params = ''
 ): Promise<string | null> => {
   const { body, mentionUserIds } = buildBotCommand(botMxid, dm, action, params);
-  return sendBotText(mx, roomId, body, mentionUserIds);
+  return sendBotText(core, roomId, body, mentionUserIds);
 };
 
 // Остановка регулярной задачи: бот останавливает серию по `!stop`, отправленному
 // ответом на любое сообщение серии.
 export const sendBotSeriesStop = async (
-  mx: MatrixClient,
+  core: HarrierCore,
   roomId: string,
   replyToEventId: string
 ): Promise<string | null> => {
-  const content = {
+  const content: JsonObject = {
     msgtype: MsgType.Text,
     body: '!stop',
     'm.relates_to': { 'm.in_reply_to': { event_id: replyToEventId } },
-  } as unknown as RoomMessageEventContent;
-  try {
-    const response = await mx.sendMessage(roomId, content);
-    return response.event_id;
-  } catch (error) {
-    notifySendError(error);
+  };
+  const result = await core.send.sendMessage(roomId, content);
+  if (!result.ok) {
+    notifySendError(result.error);
     return null;
   }
+  return result.value;
 };
 
 // Набор сворачиваемых команд и форма их аргументов берутся из единого
@@ -233,11 +226,11 @@ export const isBotCommandText = (text: string): boolean => {
   }
 };
 
-export const isBotCommandMessage = (mEvent: MatrixEvent, botMxid: string): boolean => {
-  if (mEvent.getType() !== MessageEvent.RoomMessage) return false;
-  if (mEvent.getSender() === botMxid) return false;
+export const isBotCommandMessage = (item: TimelineItem, botMxid: string): boolean => {
+  if (item.kind !== 'message') return false;
+  if (item.sender === botMxid) return false;
 
-  const { body } = mEvent.getContent();
+  const { body } = item.content.raw;
   if (typeof body !== 'string') return false;
 
   const text = body.trim();
@@ -262,17 +255,17 @@ export const BOT_SERVICE_REPLY_MAX_LINES = 2;
 // в т.ч. созданные серией) сворачивать нельзя.
 const ENVELOPE_COLLAPSIBLE_KINDS = new Set(['notice']);
 
-export const isBotServiceReply = (mEvent: MatrixEvent, botMxid: string): boolean => {
-  if (mEvent.getType() !== MessageEvent.RoomMessage) return false;
-  if (mEvent.getSender() !== botMxid) return false;
+export const isBotServiceReply = (item: TimelineItem, botMxid: string): boolean => {
+  if (item.kind !== 'message') return false;
+  if (item.sender !== botMxid) return false;
 
-  const parsed = parseBotMessage(mEvent, botMxid);
+  const parsed = parseBotMessage(item, botMxid);
   if (parsed) {
     if (parsed.origin === 'envelope') return ENVELOPE_COLLAPSIBLE_KINDS.has(parsed.kind);
     return parsed.kind === 'notice';
   }
 
-  const { body } = mEvent.getContent();
+  const { body } = item.content.raw;
   if (typeof body !== 'string') return false;
 
   const text = body.trim();

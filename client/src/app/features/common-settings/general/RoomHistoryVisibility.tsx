@@ -12,19 +12,30 @@ import {
   Spinner,
   Text,
 } from 'folds';
-import { HistoryVisibility, MatrixError } from 'matrix-js-sdk';
-import { RoomHistoryVisibilityEventContent } from 'matrix-js-sdk/lib/types';
 import FocusTrap from 'focus-trap-react';
+import type { CoreError } from '@harrier/core';
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../../room-settings/styles.css';
 import { SettingTile } from '../../../components/setting-tile';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
-import { useRoom } from '../../../hooks/useRoom';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { useCore } from '../../../hooks/useCore';
+import { sendRoomState, useCoreRoomState } from '../../../hooks/useCoreRoomState';
+import { useRoomId } from '../../../hooks/useRoom';
 import { StateEvent } from '../../../../types/matrix/room';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
-import { useStateEvent } from '../../../hooks/useStateEvent';
 import { stopPropagation } from '../../../utils/keyboard';
 import { RoomPermissionsAPI } from '../../../hooks/useRoomPermissions';
+
+enum HistoryVisibility {
+  Invited = 'invited',
+  Joined = 'joined',
+  Shared = 'shared',
+  WorldReadable = 'world_readable',
+}
+
+type RoomHistoryVisibilityEventContent = {
+  history_visibility: HistoryVisibility;
+};
 
 const useVisibilityStr = () =>
   useMemo(
@@ -52,15 +63,18 @@ type RoomHistoryVisibilityProps = {
   permissions: RoomPermissionsAPI;
 };
 export function RoomHistoryVisibility({ permissions }: RoomHistoryVisibilityProps) {
-  const mx = useMatrixClient();
-  const room = useRoom();
+  const session = useCoreSession();
+  const core = useCore();
+  const roomId = useRoomId();
 
-  const canEdit = permissions.stateEvent(StateEvent.RoomHistoryVisibility, mx.getSafeUserId());
+  const canEdit = permissions.stateEvent(StateEvent.RoomHistoryVisibility, session?.userId ?? '');
 
-  const visibilityEvent = useStateEvent(room, StateEvent.RoomHistoryVisibility);
+  const visibilityContent = useCoreRoomState<RoomHistoryVisibilityEventContent>(
+    { roomId },
+    StateEvent.RoomHistoryVisibility
+  );
   const historyVisibility: HistoryVisibility =
-    visibilityEvent?.getContent<RoomHistoryVisibilityEventContent>().history_visibility ??
-    HistoryVisibility.Shared;
+    visibilityContent?.history_visibility ?? HistoryVisibility.Shared;
   const visibilityMenu = useVisibilityMenu();
   const visibilityStr = useVisibilityStr();
 
@@ -76,9 +90,9 @@ export function RoomHistoryVisibility({ permissions }: RoomHistoryVisibilityProp
         const content: RoomHistoryVisibilityEventContent = {
           history_visibility: visibility,
         };
-        await mx.sendStateEvent(room.roomId, StateEvent.RoomHistoryVisibility as any, content);
+        await sendRoomState(core, roomId, StateEvent.RoomHistoryVisibility, content);
       },
-      [mx, room.roomId]
+      [core, roomId]
     )
   );
   const submitting = submitState.status === AsyncStatus.Loading;
@@ -156,7 +170,7 @@ export function RoomHistoryVisibility({ permissions }: RoomHistoryVisibilityProp
       >
         {submitState.status === AsyncStatus.Error && (
           <Text style={{ color: color.Critical.Main }} size="T200">
-            {(submitState.error as MatrixError).message}
+            {(submitState.error as CoreError).message}
           </Text>
         )}
       </SettingTile>

@@ -14,21 +14,16 @@ import {
   attributesToProps,
   domToReact,
 } from 'html-react-parser';
-import { MatrixClient } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { Box, Chip, config, Header, Icon, IconButton, Icons, Scroll, Text, toRem } from 'folds';
 import { IntermediateRepresentation, Opts as LinkifyOpts, OptFn } from 'linkifyjs';
 import Linkify from 'linkify-react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { ChildNode } from 'domhandler';
+import type { HarrierCore, RoomView } from '@harrier/core';
 import * as css from '../styles/CustomHtml.css';
-import {
-  getMxIdLocalPart,
-  getCanonicalAliasRoomId,
-  isRoomAlias,
-  mxcUrlToHttp,
-} from '../utils/matrix';
-import { getMemberDisplayName } from '../utils/room';
+import { getMxIdLocalPart, isRoomAlias } from '../utils/matrix';
+import { getCanonicalAliasRoomId } from '../utils/coreRoomNavigation';
 import { EMOJI_PATTERN, sanitizeForRegex, URL_NEG_LB } from '../utils/regex';
 import { getHexcodeForEmoji, getShortcodeFor } from './emoji';
 import { findAndReplace } from '../utils/findAndReplace';
@@ -71,26 +66,42 @@ export const makeMentionCustomProps = (
   children: content,
 });
 
+const getMentionRoom = (core: HarrierCore, roomIdOrAlias: string): RoomView | null => {
+  const roomId = isRoomAlias(roomIdOrAlias)
+    ? getCanonicalAliasRoomId(core, roomIdOrAlias) ?? roomIdOrAlias
+    : roomIdOrAlias;
+
+  return core.rooms.room(roomId).getSnapshot().value;
+};
+
 export const renderMatrixMention = (
-  mx: MatrixClient,
+  core: HarrierCore,
   currentRoomId: string | undefined,
   href: string,
   customProps: ComponentPropsWithoutRef<'a'>
 ) => {
   const userId = parseMatrixToUser(href);
   if (userId) {
-    const currentRoom = mx.getRoom(currentRoomId);
+    const currentRoom = currentRoomId ? core.rooms.room(currentRoomId).getSnapshot().value : null;
+    const member = currentRoom
+      ? core.rooms
+          .members(currentRoom.roomId)
+          .getSnapshot()
+          .value.find((entry) => entry.userId === userId)
+      : undefined;
+    const rawDisplayName = member?.rawDisplayName;
+    const memberDisplayName = rawDisplayName === userId ? undefined : rawDisplayName;
 
     return (
       <a
         href={href}
         {...customProps}
-        className={css.Mention({ highlight: mx.getUserId() === userId })}
+        className={css.Mention({
+          highlight: core.auth.session.getSnapshot().value?.userId === userId,
+        })}
         data-mention-id={userId}
       >
-        {`@${
-          (currentRoom && getMemberDisplayName(currentRoom, userId)) ?? getMxIdLocalPart(userId)
-        }`}
+        {`@${memberDisplayName ?? getMxIdLocalPart(userId)}`}
       </a>
     );
   }
@@ -98,9 +109,7 @@ export const renderMatrixMention = (
   const matrixToRoom = parseMatrixToRoom(href);
   if (matrixToRoom) {
     const { roomIdOrAlias, viaServers } = matrixToRoom;
-    const mentionRoom = mx.getRoom(
-      isRoomAlias(roomIdOrAlias) ? getCanonicalAliasRoomId(mx, roomIdOrAlias) : roomIdOrAlias
-    );
+    const mentionRoom = getMentionRoom(core, roomIdOrAlias);
 
     const fallbackContent = mentionRoom ? `#${mentionRoom.name}` : roomIdOrAlias;
 
@@ -122,9 +131,7 @@ export const renderMatrixMention = (
   const matrixToRoomEvent = parseMatrixToRoomEvent(href);
   if (matrixToRoomEvent) {
     const { roomIdOrAlias, eventId, viaServers } = matrixToRoomEvent;
-    const mentionRoom = mx.getRoom(
-      isRoomAlias(roomIdOrAlias) ? getCanonicalAliasRoomId(mx, roomIdOrAlias) : roomIdOrAlias
-    );
+    const mentionRoom = getMentionRoom(core, roomIdOrAlias);
 
     return (
       <a
@@ -311,7 +318,7 @@ export function CodeBlock({
 }
 
 export const getReactCustomHtmlParser = (
-  mx: MatrixClient,
+  core: HarrierCore,
   roomId: string | undefined,
   params: {
     linkifyOpts: LinkifyOpts;
@@ -447,7 +454,7 @@ export const getReactCustomHtmlParser = (
             : children.map((c) => (c instanceof DOMText ? c.data : '')).join();
 
           const mention = renderMatrixMention(
-            mx,
+            core,
             roomId,
             tryDecodeURIComponent(props.href),
             makeMentionCustomProps(params.handleMentionClick, content)
@@ -473,15 +480,11 @@ export const getReactCustomHtmlParser = (
           );
         }
 
-        if (name === 'img') {
-          const htmlSrc = mxcUrlToHttp(mx, props.src, params.useAuthentication);
-          if (htmlSrc && props.src.startsWith('mxc://') === false) {
-            return (
-              <a href={htmlSrc} target="_blank" rel="noreferrer noopener">
-                {props.alt || props.title || htmlSrc}
-              </a>
-            );
-          }
+        if (name === 'img' && props.src?.startsWith('mxc://')) {
+          const htmlSrc = core.media.url(
+            { mxcUrl: props.src },
+            { useAuthentication: params.useAuthentication ?? false }
+          );
           if (htmlSrc && 'data-mx-emoticon' in props) {
             return (
               <span className={css.EmoticonBase}>

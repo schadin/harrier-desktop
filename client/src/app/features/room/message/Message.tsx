@@ -32,10 +32,10 @@ import React, {
 } from 'react';
 import FocusTrap from 'focus-trap-react';
 import { useHover, useFocusWithin } from 'react-aria';
-import { EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
-import { Relations } from 'matrix-js-sdk/lib/models/relations';
 import classNames from 'classnames';
-import { RoomPinnedEventsEventContent } from 'matrix-js-sdk/lib/types';
+import type { ReactionCountView, RoomView, TimelineItem } from '@harrier/core';
+
+import type { RoomPinnedEventsEventContent } from '../../../../types/matrix/protocol';
 import {
   AvatarBase,
   BubbleLayout,
@@ -47,16 +47,16 @@ import {
   Username,
   UsernameBold,
 } from '../../../components/message';
-import {
-  canEditEvent,
-  getEventEdits,
-  getMemberAvatarMxc,
-  getMemberDisplayName,
-} from '../../../utils/room';
-import { getMxIdLocalPart, mxcUrlToHttp } from '../../../utils/matrix';
+import { canEditItem } from '../../../utils/room';
+
+import { toMediaRef, useMediaUrl } from '../../../utils/coreMedia';
+import { formatTimelineSource } from '../../../utils/timelineSource';
+import { useTimelineSource } from './useTimelineSource';
 import { timeDayMonthYear, timeHourMinute } from '../../../utils/time';
 import { MessageLayout, MessageSpacing } from '../../../state/settings';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCore } from '../../../hooks/useCore';
+import { useCoreSession } from '../../../hooks/useCoreSession';
+import { sendRoomState } from '../../../hooks/useCoreRoomState';
 import { useRecentEmoji } from '../../../hooks/useRecentEmoji';
 import * as css from './styles.css';
 import { EventReaders } from '../../../components/event-readers';
@@ -72,6 +72,7 @@ import { stopPropagation } from '../../../utils/keyboard';
 import { getMatrixToRoomEvent } from '../../../plugins/matrix-to';
 import { getViaServers } from '../../../plugins/via-servers';
 import { notifySendError } from '../../../utils/send';
+import { unwrapCoreResult } from '../../../utils/coreRoomActions';
 import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
 import { useRoomPinnedEvents } from '../../../hooks/useRoomPinnedEvents';
 import { MemberPowerTag, StateEvent } from '../../../../types/matrix/room';
@@ -86,8 +87,7 @@ type MessageQuickReactionsProps = {
 };
 export const MessageQuickReactions = as<'div', MessageQuickReactionsProps>(
   ({ onReaction, ...props }, ref) => {
-    const mx = useMatrixClient();
-    const recentEmojis = useRecentEmoji(mx, 4);
+    const recentEmojis = useRecentEmoji(4);
 
     if (recentEmojis.length === 0) return <span />;
     return (
@@ -124,11 +124,11 @@ export const MessageQuickReactions = as<'div', MessageQuickReactionsProps>(
 export const MessageAllReactionItem = as<
   'button',
   {
-    room: Room;
-    relations: Relations;
+    roomId: string;
+    reactionCounts: readonly ReactionCountView[];
     onClose?: () => void;
   }
->(({ room, relations, onClose, ...props }, ref) => {
+>(({ roomId, reactionCounts, onClose, ...props }, ref) => {
   const [open, setOpen] = useState(false);
 
   const handleClose = () => {
@@ -157,8 +157,8 @@ export const MessageAllReactionItem = as<
           >
             <Modal variant="Surface" size="300">
               <ReactionViewer
-                room={room}
-                relations={relations}
+                roomId={roomId}
+                reactions={reactionCounts}
                 requestClose={() => setOpen(false)}
               />
             </Modal>
@@ -185,11 +185,11 @@ export const MessageAllReactionItem = as<
 export const MessageReadReceiptItem = as<
   'button',
   {
-    room: Room;
+    roomId: string;
     eventId: string;
     onClose?: () => void;
   }
->(({ room, eventId, onClose, ...props }, ref) => {
+>(({ roomId, eventId, onClose, ...props }, ref) => {
   const [open, setOpen] = useState(false);
 
   const handleClose = () => {
@@ -210,7 +210,7 @@ export const MessageReadReceiptItem = as<
             }}
           >
             <Modal variant="Surface" size="300">
-              <EventReaders room={room} eventId={eventId} requestClose={handleClose} />
+              <EventReaders roomId={roomId} eventId={eventId} requestClose={handleClose} />
             </Modal>
           </FocusTrap>
         </OverlayCenter>
@@ -235,40 +235,14 @@ export const MessageReadReceiptItem = as<
 export const MessageSourceCodeItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    roomId: string;
+    eventId: string;
     onClose?: () => void;
   }
->(({ room, mEvent, onClose, ...props }, ref) => {
+>(({ roomId, eventId, onClose, ...props }, ref) => {
+  const core = useCore();
   const [open, setOpen] = useState(false);
-
-  const getContent = (evt: MatrixEvent) =>
-    evt.isEncrypted()
-      ? {
-          [`<== DECRYPTED_EVENT ==>`]: evt.getEffectiveEvent(),
-          [`<== ORIGINAL_EVENT ==>`]: evt.event,
-        }
-      : evt.event;
-
-  const getText = (): string => {
-    const evtId = mEvent.getId()!;
-    const evtTimeline = room.getTimelineForEvent(evtId);
-    const edits =
-      evtTimeline &&
-      getEventEdits(evtTimeline.getTimelineSet(), evtId, mEvent.getType())?.getRelations();
-
-    if (!edits) return JSON.stringify(getContent(mEvent), null, 2);
-
-    const content: Record<string, unknown> = {
-      '<== MAIN_EVENT ==>': getContent(mEvent),
-    };
-
-    edits.forEach((editEvt, index) => {
-      content[`<== REPLACEMENT_EVENT_${index + 1} ==>`] = getContent(editEvt);
-    });
-
-    return JSON.stringify(content, null, 2);
-  };
+  const { source } = useTimelineSource(core, roomId, eventId, open);
 
   const handleClose = () => {
     setOpen(false);
@@ -291,7 +265,7 @@ export const MessageSourceCodeItem = as<
               <TextViewer
                 name="Source Code"
                 langName="json"
-                text={getText()}
+                text={formatTimelineSource(source)}
                 requestClose={handleClose}
               />
             </Modal>
@@ -318,15 +292,15 @@ export const MessageSourceCodeItem = as<
 export const MessageCopyLinkItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    roomId: string;
+    eventId: string;
     onClose?: () => void;
   }
->(({ room, mEvent, onClose, ...props }, ref) => {
+>(({ roomId, eventId, onClose, ...props }, ref) => {
+  const core = useCore();
   const handleCopy = () => {
-    const eventId = mEvent.getId();
     if (!eventId) return;
-    copyToClipboard(getMatrixToRoomEvent(room.roomId, eventId, getViaServers(room)));
+    copyToClipboard(getMatrixToRoomEvent(roomId, eventId, getViaServers(core, roomId)));
     onClose?.();
   };
 
@@ -349,15 +323,17 @@ export const MessageCopyLinkItem = as<
 export const MessageResendItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    localId: string | undefined;
     onClose?: () => void;
   }
->(({ room, mEvent, onClose, ...props }, ref) => {
-  const mx = useMatrixClient();
+>(({ localId, onClose, ...props }, ref) => {
+  const core = useCore();
 
-  const handleResend = () => {
-    mx.resendEvent(mEvent, room).catch(notifySendError);
+  if (!localId) return null;
+
+  const handleResend = async () => {
+    const result = await core.send.resend(localId);
+    if (!result.ok) notifySendError(result.error);
     onClose?.();
   };
 
@@ -380,19 +356,17 @@ export const MessageResendItem = as<
 export const MessageRemoveLocalItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    localId: string | undefined;
     onClose?: () => void;
   }
->(({ mEvent, onClose, ...props }, ref) => {
-  const mx = useMatrixClient();
+>(({ localId, onClose, ...props }, ref) => {
+  const core = useCore();
 
-  const handleRemove = () => {
-    try {
-      mx.cancelPendingEvent(mEvent);
-    } catch (error) {
-      console.error('Failed to remove local event:', error);
-    }
+  if (!localId) return null;
+
+  const handleRemove = async () => {
+    const result = await core.send.cancel(localId);
+    if (!result.ok) notifySendError(result.error);
     onClose?.();
   };
 
@@ -415,24 +389,23 @@ export const MessageRemoveLocalItem = as<
 export const MessagePinItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    roomId: string;
+    eventId: string;
     onClose?: () => void;
   }
->(({ room, mEvent, onClose, ...props }, ref) => {
-  const mx = useMatrixClient();
-  const pinnedEvents = useRoomPinnedEvents(room);
-  const isPinned = pinnedEvents.includes(mEvent.getId() ?? '');
+>(({ roomId, eventId, onClose, ...props }, ref) => {
+  const core = useCore();
+  const pinnedEvents = useRoomPinnedEvents({ roomId });
+  const isPinned = pinnedEvents.includes(eventId);
 
   const handlePin = () => {
-    const eventId = mEvent.getId();
     const pinContent: RoomPinnedEventsEventContent = {
       pinned: Array.from(pinnedEvents).filter((id) => id !== eventId),
     };
     if (!isPinned && eventId) {
       pinContent.pinned.push(eventId);
     }
-    mx.sendStateEvent(room.roomId, StateEvent.RoomPinnedEvents as any, pinContent);
+    sendRoomState(core, roomId, StateEvent.RoomPinnedEvents, pinContent);
     onClose?.();
   };
 
@@ -455,25 +428,27 @@ export const MessagePinItem = as<
 export const MessageDeleteItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    roomId: string;
+    eventId: string;
     onClose?: () => void;
   }
->(({ room, mEvent, onClose, ...props }, ref) => {
-  const mx = useMatrixClient();
+>(({ roomId, eventId, onClose, ...props }, ref) => {
+  const core = useCore();
   const [open, setOpen] = useState(false);
 
   const [deleteState, deleteMessage] = useAsyncCallback(
     useCallback(
-      (eventId: string, reason?: string) =>
-        mx.redactEvent(room.roomId, eventId, undefined, reason ? { reason } : undefined),
-      [mx, room]
+      async (targetId: string, reason?: string) => {
+        const result = await core.send.redact(roomId, targetId, reason);
+        if (!result.ok) throw result.error;
+        return result.value;
+      },
+      [core, roomId]
     )
   );
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
     evt.preventDefault();
-    const eventId = mEvent.getId();
     if (
       !eventId ||
       deleteState.status === AsyncStatus.Loading ||
@@ -584,25 +559,24 @@ export const MessageDeleteItem = as<
 export const MessageReportItem = as<
   'button',
   {
-    room: Room;
-    mEvent: MatrixEvent;
+    roomId: string;
+    eventId: string;
     onClose?: () => void;
   }
->(({ room, mEvent, onClose, ...props }, ref) => {
-  const mx = useMatrixClient();
+>(({ roomId, eventId, onClose, ...props }, ref) => {
+  const core = useCore();
   const [open, setOpen] = useState(false);
 
   const [reportState, reportMessage] = useAsyncCallback(
     useCallback(
-      (eventId: string, score: number, reason: string) =>
-        mx.reportEvent(room.roomId, eventId, score, reason),
-      [mx, room]
+      (targetId: string, score: number, reason: string) =>
+        unwrapCoreResult(core.rooms.reportEvent(roomId, targetId, score, reason)),
+      [core, roomId]
     )
   );
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
     evt.preventDefault();
-    const eventId = mEvent.getId();
     if (
       !eventId ||
       reportState.status === AsyncStatus.Loading ||
@@ -716,16 +690,18 @@ export const MessageReportItem = as<
 });
 
 export type MessageProps = {
-  room: Room;
-  mEvent: MatrixEvent;
+  roomId: string;
+  senderDisplayName: string;
+  senderAvatarMxc?: string;
+  timelineItem: TimelineItem;
   collapse: boolean;
   highlight: boolean;
   edit?: boolean;
   canDelete?: boolean;
   canSendReaction?: boolean;
   canPinEvent?: boolean;
-  imagePackRooms?: Room[];
-  relations?: Relations;
+  imagePackRooms?: RoomView[];
+  reactionCounts?: readonly ReactionCountView[];
   messageLayout: MessageLayout;
   messageSpacing: MessageSpacing;
   /** Event has an `m.replace` edit — rendered by the Bubble meta footer (#55). */
@@ -753,8 +729,10 @@ export const Message = as<'div', MessageProps>(
   (
     {
       className,
-      room,
-      mEvent,
+      roomId,
+      senderDisplayName,
+      senderAvatarMxc,
+      timelineItem,
       collapse,
       highlight,
       edit,
@@ -762,7 +740,7 @@ export const Message = as<'div', MessageProps>(
       canSendReaction,
       canPinEvent,
       imagePackRooms,
-      relations,
+      reactionCounts,
       messageLayout,
       messageSpacing,
       edited,
@@ -786,9 +764,13 @@ export const Message = as<'div', MessageProps>(
     },
     ref
   ) => {
-    const mx = useMatrixClient();
+    const session = useCoreSession();
+    const myUserId = session?.userId ?? null;
+    const core = useCore();
     const useAuthentication = useMediaAuthentication();
-    const senderId = mEvent.getSender() ?? '';
+    const senderId = timelineItem.sender;
+    const messageStatus = timelineItem.kind === 'message' ? timelineItem.status : 'sent';
+    const readBy = timelineItem.kind === 'message' ? timelineItem.readBy : undefined;
 
     const [hover, setHover] = useState(false);
     const { hoverProps } = useHover({ onHoverChange: setHover });
@@ -796,15 +778,17 @@ export const Message = as<'div', MessageProps>(
     const [menuAnchor, setMenuAnchor] = useState<RectCords>();
     const [emojiBoardAnchor, setEmojiBoardAnchor] = useState<RectCords>();
 
-    const senderDisplayName =
-      getMemberDisplayName(room, senderId) ?? getMxIdLocalPart(senderId) ?? senderId;
-    const senderAvatarMxc = getMemberAvatarMxc(room, senderId);
+    const senderAvatarUrl =
+      useMediaUrl(
+        toMediaRef(senderAvatarMxc ?? '', { width: 48, height: 48, resizeMethod: 'crop' }),
+        { useAuthentication }
+      ) ?? undefined;
 
     const tagColor = memberPowerTag?.color
       ? accessibleTagColors?.get(memberPowerTag.color)
       : undefined;
     const tagIconSrc = memberPowerTag?.icon
-      ? getPowerTagIconSrc(mx, useAuthentication, memberPowerTag.icon)
+      ? getPowerTagIconSrc(core, useAuthentication, memberPowerTag.icon)
       : undefined;
 
     const usernameColor = legacyUsernameColor ? colorMXID(senderId) : tagColor;
@@ -849,12 +833,17 @@ export const Message = as<'div', MessageProps>(
           {messageLayout !== MessageLayout.Bubble && (
             <>
               <Time
-                ts={mEvent.getTs()}
+                ts={timelineItem.timestamp}
                 compact={messageLayout === MessageLayout.Compact}
                 hour24Clock={hour24Clock}
                 dateFormatString={dateFormatString}
               />
-              <MessageStatus room={room} mEvent={mEvent} />
+              <MessageStatus
+                roomId={roomId}
+                sender={senderId}
+                status={messageStatus}
+                readBy={readBy}
+              />
             </>
           )}
         </Box>
@@ -874,11 +863,7 @@ export const Message = as<'div', MessageProps>(
         >
           <UserAvatar
             userId={senderId}
-            src={
-              senderAvatarMxc
-                ? mxcUrlToHttp(mx, senderAvatarMxc, useAuthentication, 48, 48, 'crop') ?? undefined
-                : undefined
-            }
+            src={senderAvatarUrl}
             alt={senderDisplayName}
             renderFallback={() => <Icon size="200" src={Icons.User} filled />}
           />
@@ -896,31 +881,31 @@ export const Message = as<'div', MessageProps>(
       >
         {edited && <Icon size="100" src={Icons.Pencil} />}
         <Time
-          ts={mEvent.getTs()}
+          ts={timelineItem.timestamp}
           compact
           hour24Clock={hour24Clock}
           dateFormatString={dateFormatString}
-          title={`${timeDayMonthYear(mEvent.getTs())}, ${timeHourMinute(
-            mEvent.getTs(),
+          title={`${timeDayMonthYear(timelineItem.timestamp)}, ${timeHourMinute(
+            timelineItem.timestamp,
             hour24Clock
           )}`}
         />
-        <MessageStatus room={room} mEvent={mEvent} />
+        <MessageStatus roomId={roomId} sender={senderId} status={messageStatus} readBy={readBy} />
       </Box>
     );
 
     const msgContentJSX = (
       <Box direction="Column" alignSelf="Start" style={{ maxWidth: '100%' }}>
         {reply}
-        {edit && onEditId ? (
+        {edit && onEditId && timelineItem.kind === 'message' ? (
           <MessageEditor
             style={{
               maxWidth: '100%',
               width: '100vw',
             }}
-            roomId={room.roomId}
-            room={room}
-            mEvent={mEvent}
+            roomId={roomId}
+            eventId={timelineItem.eventId}
+            content={timelineItem.content}
             imagePackRooms={imagePackRooms}
             onCancel={() => onEditId()}
           />
@@ -969,12 +954,10 @@ export const Message = as<'div', MessageProps>(
       }, 100);
     };
 
-    const isThreadedMessage = mEvent.threadRootId !== undefined;
+    const isThreadedMessage =
+      timelineItem.kind === 'message' && timelineItem.threadRoot !== undefined;
 
-    const sendStatus = mEvent.getAssociatedStatus();
-    const isFailedSend =
-      mEvent.getSender() === mx.getUserId() &&
-      (sendStatus === EventStatus.NOT_SENT || sendStatus === EventStatus.CANCELLED);
+    const isFailedSend = senderId === myUserId && messageStatus === 'failed';
 
     return (
       <MessageBase
@@ -1007,11 +990,11 @@ export const Message = as<'div', MessageProps>(
                         returnFocusOnDeactivate={false}
                         allowTextCustomEmoji
                         onEmojiSelect={(key) => {
-                          onReactionToggle(mEvent.getId()!, key);
+                          onReactionToggle(timelineItem.eventId, key);
                           setEmojiBoardAnchor(undefined);
                         }}
                         onCustomEmojiSelect={(mxc, shortcode) => {
-                          onReactionToggle(mEvent.getId()!, mxc, shortcode);
+                          onReactionToggle(timelineItem.eventId, mxc, shortcode);
                           setEmojiBoardAnchor(undefined);
                         }}
                         requestClose={() => {
@@ -1033,7 +1016,7 @@ export const Message = as<'div', MessageProps>(
                 )}
                 <IconButton
                   onClick={onReplyClick}
-                  data-event-id={mEvent.getId()}
+                  data-event-id={timelineItem.eventId}
                   variant="SurfaceVariant"
                   size="300"
                   radii="300"
@@ -1043,7 +1026,7 @@ export const Message = as<'div', MessageProps>(
                 {!isThreadedMessage && (
                   <IconButton
                     onClick={(ev: React.MouseEvent<HTMLButtonElement>) => onReplyClick(ev, true)}
-                    data-event-id={mEvent.getId()}
+                    data-event-id={timelineItem.eventId}
                     variant="SurfaceVariant"
                     size="300"
                     radii="300"
@@ -1051,16 +1034,18 @@ export const Message = as<'div', MessageProps>(
                     <Icon src={Icons.ThreadPlus} size="100" />
                   </IconButton>
                 )}
-                {canEditEvent(mx, mEvent) && onEditId && (
-                  <IconButton
-                    onClick={() => onEditId(mEvent.getId())}
-                    variant="SurfaceVariant"
-                    size="300"
-                    radii="300"
-                  >
-                    <Icon src={Icons.Pencil} size="100" />
-                  </IconButton>
-                )}
+                {timelineItem.kind === 'message' &&
+                  canEditItem(timelineItem, myUserId) &&
+                  onEditId && (
+                    <IconButton
+                      onClick={() => onEditId(timelineItem.eventId)}
+                      variant="SurfaceVariant"
+                      size="300"
+                      radii="300"
+                    >
+                      <Icon src={Icons.Pencil} size="100" />
+                    </IconButton>
+                  )}
                 <PopOut
                   anchor={menuAnchor}
                   position="Bottom"
@@ -1081,7 +1066,7 @@ export const Message = as<'div', MessageProps>(
                         {canSendReaction && (
                           <MessageQuickReactions
                             onReaction={(key, shortcode) => {
-                              onReactionToggle(mEvent.getId()!, key, shortcode);
+                              onReactionToggle(timelineItem.eventId, key, shortcode);
                               closeMenu();
                             }}
                           />
@@ -1104,10 +1089,10 @@ export const Message = as<'div', MessageProps>(
                               </Text>
                             </MenuItem>
                           )}
-                          {relations && (
+                          {reactionCounts && reactionCounts.length > 0 && (
                             <MessageAllReactionItem
-                              room={room}
-                              relations={relations}
+                              roomId={roomId}
+                              reactionCounts={reactionCounts}
                               onClose={closeMenu}
                             />
                           )}
@@ -1115,7 +1100,7 @@ export const Message = as<'div', MessageProps>(
                             size="300"
                             after={<Icon size="100" src={Icons.ReplyArrow} />}
                             radii="300"
-                            data-event-id={mEvent.getId()}
+                            data-event-id={timelineItem.eventId}
                             onClick={(evt: any) => {
                               onReplyClick(evt);
                               closeMenu();
@@ -1135,7 +1120,7 @@ export const Message = as<'div', MessageProps>(
                               size="300"
                               after={<Icon src={Icons.ThreadPlus} size="100" />}
                               radii="300"
-                              data-event-id={mEvent.getId()}
+                              data-event-id={timelineItem.eventId}
                               onClick={(evt: any) => {
                                 onReplyClick(evt, true);
                                 closeMenu();
@@ -1151,72 +1136,88 @@ export const Message = as<'div', MessageProps>(
                               </Text>
                             </MenuItem>
                           )}
-                          {canEditEvent(mx, mEvent) && onEditId && (
-                            <MenuItem
-                              size="300"
-                              after={<Icon size="100" src={Icons.Pencil} />}
-                              radii="300"
-                              data-event-id={mEvent.getId()}
-                              onClick={() => {
-                                onEditId(mEvent.getId());
-                                closeMenu();
-                              }}
-                            >
-                              <Text
-                                className={css.MessageMenuItemText}
-                                as="span"
-                                size="T300"
-                                truncate
+                          {timelineItem.kind === 'message' &&
+                            canEditItem(timelineItem, myUserId) &&
+                            onEditId && (
+                              <MenuItem
+                                size="300"
+                                after={<Icon size="100" src={Icons.Pencil} />}
+                                radii="300"
+                                data-event-id={timelineItem.eventId}
+                                onClick={() => {
+                                  onEditId(timelineItem.eventId);
+                                  closeMenu();
+                                }}
                               >
-                                Edit Message
-                              </Text>
-                            </MenuItem>
-                          )}
+                                <Text
+                                  className={css.MessageMenuItemText}
+                                  as="span"
+                                  size="T300"
+                                  truncate
+                                >
+                                  Edit Message
+                                </Text>
+                              </MenuItem>
+                            )}
                           {isFailedSend && (
                             <>
-                              <MessageResendItem room={room} mEvent={mEvent} onClose={closeMenu} />
+                              <MessageResendItem
+                                localId={
+                                  timelineItem.kind === 'message' ? timelineItem.localId : undefined
+                                }
+                                onClose={closeMenu}
+                              />
                               <MessageRemoveLocalItem
-                                room={room}
-                                mEvent={mEvent}
+                                localId={
+                                  timelineItem.kind === 'message' ? timelineItem.localId : undefined
+                                }
                                 onClose={closeMenu}
                               />
                             </>
                           )}
                           {!hideReadReceipts && (
                             <MessageReadReceiptItem
-                              room={room}
-                              eventId={mEvent.getId() ?? ''}
+                              roomId={roomId}
+                              eventId={timelineItem.eventId}
                               onClose={closeMenu}
                             />
                           )}
                           {showDeveloperTools && (
                             <MessageSourceCodeItem
-                              room={room}
-                              mEvent={mEvent}
+                              roomId={roomId}
+                              eventId={timelineItem.eventId}
                               onClose={closeMenu}
                             />
                           )}
-                          <MessageCopyLinkItem room={room} mEvent={mEvent} onClose={closeMenu} />
+                          <MessageCopyLinkItem
+                            roomId={roomId}
+                            eventId={timelineItem.eventId}
+                            onClose={closeMenu}
+                          />
                           {canPinEvent && (
-                            <MessagePinItem room={room} mEvent={mEvent} onClose={closeMenu} />
+                            <MessagePinItem
+                              roomId={roomId}
+                              eventId={timelineItem.eventId}
+                              onClose={closeMenu}
+                            />
                           )}
                         </Box>
-                        {((!mEvent.isRedacted() && canDelete) ||
-                          mEvent.getSender() !== mx.getUserId()) && (
+                        {((timelineItem.kind !== 'redacted' && canDelete) ||
+                          senderId !== myUserId) && (
                           <>
                             <Line size="300" />
                             <Box direction="Column" gap="100" className={css.MessageMenuGroup}>
-                              {!mEvent.isRedacted() && canDelete && (
+                              {timelineItem.kind !== 'redacted' && canDelete && (
                                 <MessageDeleteItem
-                                  room={room}
-                                  mEvent={mEvent}
+                                  roomId={roomId}
+                                  eventId={timelineItem.eventId}
                                   onClose={closeMenu}
                                 />
                               )}
-                              {mEvent.getSender() !== mx.getUserId() && (
+                              {senderId !== myUserId && (
                                 <MessageReportItem
-                                  room={room}
-                                  mEvent={mEvent}
+                                  roomId={roomId}
+                                  eventId={timelineItem.eventId}
                                   onClose={closeMenu}
                                 />
                               )}
@@ -1260,8 +1261,8 @@ export const Message = as<'div', MessageProps>(
         {readReceiptUsers && readReceiptUsers.length > 0 && (
           <ReadReceiptGroup
             className={css.ReadReceiptMarker}
-            room={room}
-            eventId={mEvent.getId() ?? ''}
+            roomId={roomId}
+            eventId={timelineItem.eventId}
             userIds={readReceiptUsers}
           />
         )}
@@ -1271,8 +1272,8 @@ export const Message = as<'div', MessageProps>(
 );
 
 export type EventProps = {
-  room: Room;
-  mEvent: MatrixEvent;
+  roomId: string;
+  timelineItem: TimelineItem;
   highlight: boolean;
   canDelete?: boolean;
   messageSpacing: MessageSpacing;
@@ -1284,8 +1285,8 @@ export const Event = as<'div', EventProps>(
   (
     {
       className,
-      room,
-      mEvent,
+      roomId,
+      timelineItem,
       highlight,
       canDelete,
       messageSpacing,
@@ -1297,12 +1298,13 @@ export const Event = as<'div', EventProps>(
     },
     ref
   ) => {
-    const mx = useMatrixClient();
+    const session = useCoreSession();
+    const myUserId = session?.userId ?? null;
     const [hover, setHover] = useState(false);
     const { hoverProps } = useHover({ onHoverChange: setHover });
     const { focusWithinProps } = useFocusWithin({ onFocusWithinChange: setHover });
     const [menuAnchor, setMenuAnchor] = useState<RectCords>();
-    const stateEvent = typeof mEvent.getStateKey() === 'string';
+    const stateEvent = timelineItem.kind === 'state';
 
     const handleContextMenu: MouseEventHandler<HTMLDivElement> = (evt) => {
       if (evt.altKey || !window.getSelection()?.isCollapsed) return;
@@ -1363,36 +1365,40 @@ export const Event = as<'div', EventProps>(
                         <Box direction="Column" gap="100" className={css.MessageMenuGroup}>
                           {!hideReadReceipts && (
                             <MessageReadReceiptItem
-                              room={room}
-                              eventId={mEvent.getId() ?? ''}
+                              roomId={roomId}
+                              eventId={timelineItem.eventId}
                               onClose={closeMenu}
                             />
                           )}
                           {showDeveloperTools && (
                             <MessageSourceCodeItem
-                              room={room}
-                              mEvent={mEvent}
+                              roomId={roomId}
+                              eventId={timelineItem.eventId}
                               onClose={closeMenu}
                             />
                           )}
-                          <MessageCopyLinkItem room={room} mEvent={mEvent} onClose={closeMenu} />
+                          <MessageCopyLinkItem
+                            roomId={roomId}
+                            eventId={timelineItem.eventId}
+                            onClose={closeMenu}
+                          />
                         </Box>
-                        {((!mEvent.isRedacted() && canDelete && !stateEvent) ||
-                          (mEvent.getSender() !== mx.getUserId() && !stateEvent)) && (
+                        {((timelineItem.kind !== 'redacted' && canDelete && !stateEvent) ||
+                          (timelineItem.sender !== myUserId && !stateEvent)) && (
                           <>
                             <Line size="300" />
                             <Box direction="Column" gap="100" className={css.MessageMenuGroup}>
-                              {!mEvent.isRedacted() && canDelete && (
+                              {timelineItem.kind !== 'redacted' && canDelete && (
                                 <MessageDeleteItem
-                                  room={room}
-                                  mEvent={mEvent}
+                                  roomId={roomId}
+                                  eventId={timelineItem.eventId}
                                   onClose={closeMenu}
                                 />
                               )}
-                              {mEvent.getSender() !== mx.getUserId() && (
+                              {timelineItem.sender !== myUserId && (
                                 <MessageReportItem
-                                  room={room}
-                                  mEvent={mEvent}
+                                  roomId={roomId}
+                                  eventId={timelineItem.eventId}
                                   onClose={closeMenu}
                                 />
                               )}
@@ -1421,8 +1427,8 @@ export const Event = as<'div', EventProps>(
         {readReceiptUsers && readReceiptUsers.length > 0 && (
           <ReadReceiptGroup
             className={css.ReadReceiptMarker}
-            room={room}
-            eventId={mEvent.getId() ?? ''}
+            roomId={roomId}
+            eventId={timelineItem.eventId}
             userIds={readReceiptUsers}
           />
         )}

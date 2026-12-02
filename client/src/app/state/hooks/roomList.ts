@@ -1,113 +1,124 @@
 import { Atom, useAtomValue } from 'jotai';
-import { selectAtom } from 'jotai/utils';
-import { MatrixClient } from 'matrix-js-sdk';
-import { useCallback, useMemo } from 'react';
-import { getAllParents, isRoom, isSpace, isUnsupportedRoom } from '../../utils/room';
+import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { RoomSummaryView } from '@harrier/core';
+import { getAllParents } from '../../utils/room';
+import { useCore } from '../../hooks/useCore';
 import { compareRoomsEqual } from '../room-list/utils';
 import { RoomToParents } from '../../../types/matrix/room';
 
 export type RoomsAtom = Atom<string[]>;
-export type RoomSelector = (roomId: string) => boolean | undefined;
+export type RoomClassification = Pick<RoomSummaryView, 'roomId' | 'isSpace' | 'roomType'>;
+export type RoomSelector = (roomId: string, room: RoomClassification | null) => boolean | undefined;
 
-export const selectedRoomsAtom = (
-  roomsAtom: RoomsAtom,
-  selector: (roomId: string) => boolean | undefined
-) => selectAtom(roomsAtom, (rooms) => rooms.filter(selector), compareRoomsEqual);
+const isRoomView = (room: RoomClassification | null): boolean => !!room && !room.isSpace;
+const isSpaceView = (room: RoomClassification | null): boolean => !!room?.isSpace;
+const isUnsupportedView = (room: RoomClassification | null): boolean => !!room && !room.roomType;
 
 export const useSelectedRooms = (roomsAtom: RoomsAtom, selector: RoomSelector) => {
-  const anAtom = useMemo(() => selectedRoomsAtom(roomsAtom, selector), [roomsAtom, selector]);
+  const core = useCore();
+  const roomIds = useAtomValue(roomsAtom);
+  const summaries = useSyncExternalStore(
+    core.rooms.all.subscribe,
+    core.rooms.all.getSnapshot,
+    core.rooms.all.getSnapshot
+  ).value;
+  const classifications = useMemo<ReadonlyMap<string, RoomClassification>>(
+    () =>
+      new Map(
+        summaries.map((room) => [
+          room.roomId,
+          { roomId: room.roomId, isSpace: room.isSpace, roomType: room.roomType },
+        ])
+      ),
+    [summaries]
+  );
+  const selected = useMemo(
+    () => roomIds.filter((roomId) => selector(roomId, classifications.get(roomId) ?? null)),
+    [roomIds, classifications, selector]
+  );
+  const cache = useRef(selected);
 
-  return useAtomValue(anAtom);
+  if (!compareRoomsEqual(cache.current, selected)) cache.current = selected;
+  return cache.current;
 };
 
 export type SpaceChildSelectorFactory = (parentId: string) => RoomSelector;
 
 export const useRecursiveChildScopeFactory = (
-  mx: MatrixClient,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isRoom(mx.getRoom(roomId)) &&
+    (parentId: string) => (roomId, room) =>
+      isRoomView(room) &&
       roomToParents.has(roomId) &&
       getAllParents(roomToParents, roomId).has(parentId),
-    [mx, roomToParents]
+    [roomToParents]
   );
 
 export const useChildSpaceScopeFactory = (
-  mx: MatrixClient,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isSpace(mx.getRoom(roomId)) && roomToParents.get(roomId)?.has(parentId),
-    [mx, roomToParents]
+    (parentId: string) => (roomId, room) =>
+      isSpaceView(room) && roomToParents.get(roomId)?.has(parentId),
+    [roomToParents]
   );
 
 export const useRecursiveChildSpaceScopeFactory = (
-  mx: MatrixClient,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isSpace(mx.getRoom(roomId)) &&
+    (parentId: string) => (roomId, room) =>
+      isSpaceView(room) &&
       roomToParents.has(roomId) &&
       getAllParents(roomToParents, roomId).has(parentId),
-    [mx, roomToParents]
+    [roomToParents]
   );
 
 export const useChildRoomScopeFactory = (
-  mx: MatrixClient,
   mDirects: Set<string>,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isRoom(mx.getRoom(roomId)) &&
-      !mDirects.has(roomId) &&
-      roomToParents.get(roomId)?.has(parentId),
-    [mx, mDirects, roomToParents]
+    (parentId: string) => (roomId, room) =>
+      isRoomView(room) && !mDirects.has(roomId) && roomToParents.get(roomId)?.has(parentId),
+    [mDirects, roomToParents]
   );
 
 export const useRecursiveChildRoomScopeFactory = (
-  mx: MatrixClient,
   mDirects: Set<string>,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isRoom(mx.getRoom(roomId)) &&
+    (parentId: string) => (roomId, room) =>
+      isRoomView(room) &&
       !mDirects.has(roomId) &&
       roomToParents.has(roomId) &&
       getAllParents(roomToParents, roomId).has(parentId),
-    [mx, mDirects, roomToParents]
+    [mDirects, roomToParents]
   );
 
 export const useChildDirectScopeFactory = (
-  mx: MatrixClient,
   mDirects: Set<string>,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isRoom(mx.getRoom(roomId)) &&
-      mDirects.has(roomId) &&
-      roomToParents.get(roomId)?.has(parentId),
-    [mx, mDirects, roomToParents]
+    (parentId: string) => (roomId, room) =>
+      isRoomView(room) && mDirects.has(roomId) && roomToParents.get(roomId)?.has(parentId),
+    [mDirects, roomToParents]
   );
 
 export const useRecursiveChildDirectScopeFactory = (
-  mx: MatrixClient,
   mDirects: Set<string>,
   roomToParents: RoomToParents
 ): SpaceChildSelectorFactory =>
   useCallback(
-    (parentId: string) => (roomId) =>
-      isRoom(mx.getRoom(roomId)) &&
+    (parentId: string) => (roomId, room) =>
+      isRoomView(room) &&
       mDirects.has(roomId) &&
       roomToParents.has(roomId) &&
       getAllParents(roomToParents, roomId).has(parentId),
-    [mx, mDirects, roomToParents]
+    [mDirects, roomToParents]
   );
 
 export const useSpaceChildren = (
@@ -122,56 +133,48 @@ export const useSpaceChildren = (
   return useSelectedRooms(roomsAtom, recursiveChildRoomSelector);
 };
 
-export const useSpaces = (mx: MatrixClient, roomsAtom: RoomsAtom) => {
-  const selector: RoomSelector = useCallback((roomId) => isSpace(mx.getRoom(roomId)), [mx]);
+export const useSpaces = (roomsAtom: RoomsAtom) => {
+  const selector: RoomSelector = useCallback((_roomId, room) => isSpaceView(room), []);
   return useSelectedRooms(roomsAtom, selector);
 };
 
-export const useOrphanSpaces = (
-  mx: MatrixClient,
-  roomsAtom: RoomsAtom,
-  roomToParents: RoomToParents
-) => {
+export const useOrphanSpaces = (roomsAtom: RoomsAtom, roomToParents: RoomToParents) => {
   const selector: RoomSelector = useCallback(
-    (roomId) => isSpace(mx.getRoom(roomId)) && !roomToParents.has(roomId),
-    [mx, roomToParents]
+    (roomId, room) => isSpaceView(room) && !roomToParents.has(roomId),
+    [roomToParents]
   );
   return useSelectedRooms(roomsAtom, selector);
 };
 
-export const useRooms = (mx: MatrixClient, roomsAtom: RoomsAtom, mDirects: Set<string>) => {
+export const useRooms = (roomsAtom: RoomsAtom, mDirects: Set<string>) => {
   const selector: RoomSelector = useCallback(
-    (roomId: string) => isRoom(mx.getRoom(roomId)) && !mDirects.has(roomId),
-    [mx, mDirects]
+    (roomId, room) => isRoomView(room) && !mDirects.has(roomId),
+    [mDirects]
   );
   return useSelectedRooms(roomsAtom, selector);
 };
 
 export const useOrphanRooms = (
-  mx: MatrixClient,
   roomsAtom: RoomsAtom,
   mDirects: Set<string>,
   roomToParents: RoomToParents
 ) => {
   const selector: RoomSelector = useCallback(
-    (roomId) => isRoom(mx.getRoom(roomId)) && !mDirects.has(roomId) && !roomToParents.has(roomId),
-    [mx, mDirects, roomToParents]
+    (roomId, room) => isRoomView(room) && !mDirects.has(roomId) && !roomToParents.has(roomId),
+    [mDirects, roomToParents]
   );
   return useSelectedRooms(roomsAtom, selector);
 };
 
-export const useDirects = (mx: MatrixClient, roomsAtom: RoomsAtom, mDirects: Set<string>) => {
+export const useDirects = (roomsAtom: RoomsAtom, mDirects: Set<string>) => {
   const selector: RoomSelector = useCallback(
-    (roomId) => isRoom(mx.getRoom(roomId)) && mDirects.has(roomId),
-    [mx, mDirects]
+    (roomId, room) => isRoomView(room) && mDirects.has(roomId),
+    [mDirects]
   );
   return useSelectedRooms(roomsAtom, selector);
 };
 
-export const useUnsupportedRooms = (mx: MatrixClient, roomsAtom: RoomsAtom) => {
-  const selector: RoomSelector = useCallback(
-    (roomId) => isUnsupportedRoom(mx.getRoom(roomId)),
-    [mx]
-  );
+export const useUnsupportedRooms = (roomsAtom: RoomsAtom) => {
+  const selector: RoomSelector = useCallback((_roomId, room) => isUnsupportedView(room), []);
   return useSelectedRooms(roomsAtom, selector);
 };

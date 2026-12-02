@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { isKeyHotkey } from 'is-hotkey';
-import { EventType, IContent, MsgType, RelationType, Room } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
 import { Descendant, Transforms, Editor } from 'slate';
 import {
@@ -29,7 +28,10 @@ import {
   toRem,
 } from 'folds';
 
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCore } from '../../hooks/useCore';
+import { useCoreRoom } from '../../hooks/useCoreRoom';
+import { useCoreSession } from '../../hooks/useCoreSession';
+import { useRoomMembers } from '../../hooks/useRoomMembers';
 import {
   CustomEditor,
   Toolbar,
@@ -56,13 +58,8 @@ import {
 } from '../../components/editor';
 import { EmojiBoard, EmojiBoardTab } from '../../components/emoji-board';
 import { UseStateProvider } from '../../components/UseStateProvider';
-import {
-  TUploadContent,
-  encryptFile,
-  getImageInfo,
-  getMxIdLocalPart,
-  mxcUrlToHttp,
-} from '../../utils/matrix';
+import { TUploadContent, encryptFile, getImageInfo } from '../../utils/matrix';
+import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';
 import { useTypingStatusUpdater } from '../../hooks/useTypingStatusUpdater';
 import { useFilePicker } from '../../hooks/useFilePicker';
 import { useFilePasteHandler } from '../../hooks/useFilePasteHandler';
@@ -102,7 +99,8 @@ import {
   getImageMsgContent,
   getVideoMsgContent,
 } from './msgContent';
-import { getMemberDisplayName, getMentionContent, trimReplyFromBody } from '../../utils/room';
+import { getMentionContent, trimReplyFromBody } from '../../utils/room';
+import { addReplyMention, resolveReplyDisplayName } from './roomInputModel';
 import { CommandAutocomplete } from './CommandAutocomplete';
 import { BotCommandAutocomplete } from '../ds-task-bot/BotCommandAutocomplete';
 import { getBotCommandChipQuery } from '../ds-task-bot/botCommandQuery';
@@ -122,35 +120,38 @@ import { useTheme } from '../../hooks/useTheme';
 import { useRoomCreatorsTag } from '../../hooks/useRoomCreatorsTag';
 import { usePowerLevelTags } from '../../hooks/usePowerLevelTags';
 import { useComposingCheck } from '../../hooks/useComposingCheck';
+import { MsgType, type IContent } from '../../../types/matrix/protocol';
 
 interface RoomInputProps {
   editor: Editor;
   fileDropContainerRef: RefObject<HTMLElement>;
   roomId: string;
-  room: Room;
 }
 export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
-  ({ editor, fileDropContainerRef, roomId, room }, ref) => {
-    const mx = useMatrixClient();
+  ({ editor, fileDropContainerRef, roomId }, ref) => {
+    const core = useCore();
+    const session = useCoreSession();
+    const coreRoom = useCoreRoom(roomId);
+    const roomMembers = useRoomMembers(roomId);
     const useAuthentication = useMediaAuthentication();
     const [enterForNewline] = useSetting(settingsAtom, 'enterForNewline');
     const [isMarkdown] = useSetting(settingsAtom, 'isMarkdown');
     const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
     const [legacyUsernameColor] = useSetting(settingsAtom, 'legacyUsernameColor');
     const direct = useIsDirectRoom();
-    const commands = useCommands(mx, room);
+    const commands = useCommands(core, roomId);
     const emojiBtnRef = useRef<HTMLButtonElement>(null);
     const roomToParents = useAtomValue(roomToParentsAtom);
     const powerLevels = usePowerLevelsContext();
-    const creators = useRoomCreators(room);
+    const creators = useRoomCreators({ roomId });
 
     const [msgDraft, setMsgDraft] = useAtom(roomIdToMsgDraftAtomFamily(roomId));
     const [replyDraft, setReplyDraft] = useAtom(roomIdToReplyDraftAtomFamily(roomId));
     const replyUserID = replyDraft?.userId;
 
-    const powerLevelTags = usePowerLevelTags(room, powerLevels);
+    const powerLevelTags = usePowerLevelTags({ roomId }, powerLevels);
     const creatorsTag = useRoomCreatorsTag();
-    const getMemberPowerTag = useGetMemberPowerTag(room, creators, powerLevels);
+    const getMemberPowerTag = useGetMemberPowerTag({ roomId }, creators, powerLevels);
     const theme = useTheme();
     const accessibleTagColors = useAccessiblePowerTagColors(
       theme.kind,
@@ -173,13 +174,13 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
     );
     const uploadBoardHandlers = useRef<UploadBoardImperativeHandlers>();
 
-    const imagePackRooms: Room[] = useImagePackRooms(roomId, roomToParents);
+    const imagePackRooms = useImagePackRooms(roomId, roomToParents);
 
     const [toolbar, setToolbar] = useSetting(settingsAtom, 'editorToolbar');
     const [autocompleteQuery, setAutocompleteQuery] =
       useState<AutocompleteQuery<AutocompletePrefix>>();
 
-    const sendTypingStatus = useTypingStatusUpdater(mx, roomId);
+    const sendTypingStatus = useTypingStatusUpdater(core, roomId);
 
     const handleFiles = useCallback(
       async (files: File[]) => {
@@ -187,7 +188,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         const safeFiles = files.map(safeFile);
         const fileItems: TUploadItem[] = [];
 
-        if (room.hasEncryptionStateEvent()) {
+        if (coreRoom?.encrypted === true) {
           const encryptFiles = fulfilledPromiseSettledResult(
             await Promise.allSettled(safeFiles.map((f) => encryptFile(f)))
           );
@@ -216,7 +217,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
           item: fileItems,
         });
       },
-      [setSelectedFiles, room]
+      [setSelectedFiles, coreRoom?.encrypted]
     );
     const pickFile = useFilePicker(handleFiles, true);
     const handlePaste = useFilePasteHandler(handleFiles);
@@ -285,7 +286,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
     const handleCancelUpload = (uploads: Upload[]) => {
       uploads.forEach((upload) => {
         if (upload.status === UploadStatus.Loading) {
-          mx.cancelUpload(upload.promise);
+          core.uploads.cancel(upload.localId).catch(() => undefined);
         }
       });
       handleRemoveUpload(uploads.map((upload) => upload.file));
@@ -297,10 +298,10 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         if (!fileItem) throw new Error('Broken upload');
 
         if (fileItem.file.type.startsWith('image')) {
-          return getImageMsgContent(mx, fileItem, upload.mxc);
+          return getImageMsgContent(core, fileItem, upload.mxc);
         }
         if (fileItem.file.type.startsWith('video')) {
-          return getVideoMsgContent(mx, fileItem, upload.mxc);
+          return getVideoMsgContent(core, fileItem, upload.mxc);
         }
         if (fileItem.file.type.startsWith('audio')) {
           return getAudioMsgContent(fileItem, upload.mxc);
@@ -309,7 +310,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
       });
       handleCancelUpload(uploads);
       const contents = fulfilledPromiseSettledResult(await Promise.allSettled(contentsPromises));
-      contents.forEach((content) => sendMessageSafely(mx, roomId, content as any));
+      contents.forEach((content) => sendMessageSafely(core, roomId, content as never));
     };
 
     const submit = useCallback(() => {
@@ -324,7 +325,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
           allowInlineMarkdown: isMarkdown,
         })
       );
-      let msgType = MsgType.Text;
+      let msgType: MsgType = MsgType.Text;
 
       if (commandName) {
         plainText = trimCommand(commandName, plainText);
@@ -358,16 +359,14 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
 
       const body = plainText;
       const formattedBody = customHtml;
-      const mentionData = getMentions(mx, roomId, editor);
+      const mentionData = getMentions(session?.userId ?? null, editor);
 
       const content: IContent = {
         msgtype: msgType,
         body,
       };
 
-      if (replyDraft && replyDraft.userId !== mx.getUserId()) {
-        mentionData.users.add(replyDraft.userId);
-      }
+      addReplyMention(mentionData, replyDraft?.userId, session?.userId ?? null);
 
       const mMentions = getMentionContent(Array.from(mentionData.users), mentionData.room);
       content['m.mentions'] = mMentions;
@@ -382,18 +381,28 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
             event_id: replyDraft.eventId,
           },
         };
-        if (replyDraft.relation?.rel_type === RelationType.Thread) {
+        if (replyDraft.relation?.rel_type === 'm.thread') {
           content['m.relates_to'].event_id = replyDraft.relation.event_id;
-          content['m.relates_to'].rel_type = RelationType.Thread;
+          content['m.relates_to'].rel_type = 'm.thread';
           content['m.relates_to'].is_falling_back = false;
         }
       }
-      sendMessageSafely(mx, roomId, content as any);
+      sendMessageSafely(core, roomId, content as never);
       resetEditor(editor);
       resetEditorHistory(editor);
       setReplyDraft(undefined);
       sendTypingStatus(false);
-    }, [mx, roomId, editor, replyDraft, sendTypingStatus, setReplyDraft, isMarkdown, commands]);
+    }, [
+      core,
+      session?.userId,
+      roomId,
+      editor,
+      replyDraft,
+      sendTypingStatus,
+      setReplyDraft,
+      isMarkdown,
+      commands,
+    ]);
 
     const handleKeyDown: KeyboardEventHandler = useCallback(
       (evt) => {
@@ -464,7 +473,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
     };
 
     const handleStickerSelect = async (mxc: string, shortcode: string, label: string) => {
-      const stickerUrl = mxcUrlToHttp(mx, mxc, useAuthentication);
+      const stickerUrl = resolveMediaUrl(core, toMediaRef(mxc), { useAuthentication });
       if (!stickerUrl) return;
 
       const info = await getImageInfo(
@@ -472,7 +481,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         await getImageUrlBlob(stickerUrl)
       );
 
-      sendEventSafely(mx, roomId, EventType.Sticker, {
+      sendEventSafely(core, roomId, 'm.sticker', {
         body: label,
         url: mxc,
         info,
@@ -530,7 +539,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
               >
                 <Icon size="600" src={Icons.File} />
                 <Text size="H4" align="Center">
-                  {`Drop Files in "${room?.name || 'Room'}"`}
+                  {`Drop Files in "${coreRoom?.name || 'Room'}"`}
                 </Text>
                 <Text align="Center">Drag and drop files here or click for selection dialog</Text>
               </Box>
@@ -547,7 +556,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         )}
         {autocompleteQuery?.prefix === AutocompletePrefix.UserMention && (
           <UserMentionAutocomplete
-            room={room}
+            roomId={roomId}
             editor={editor}
             query={autocompleteQuery}
             requestClose={handleCloseAutocomplete}
@@ -563,7 +572,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         )}
         {autocompleteQuery?.prefix === AutocompletePrefix.Command && (
           <CommandAutocomplete
-            room={room}
+            commands={commands}
             editor={editor}
             query={autocompleteQuery}
             requestClose={handleCloseAutocomplete}
@@ -571,7 +580,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         )}
         {autocompleteQuery?.prefix === AutocompletePrefix.BotCommand && (
           <BotCommandAutocomplete
-            room={room}
+            roomId={roomId}
             editor={editor}
             query={autocompleteQuery}
             requestClose={handleCloseAutocomplete}
@@ -601,16 +610,12 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
                     <Icon src={Icons.Cross} size="50" />
                   </IconButton>
                   <Box direction="Row" gap="200" alignItems="Center">
-                    {replyDraft.relation?.rel_type === RelationType.Thread && <ThreadIndicator />}
+                    {replyDraft.relation?.rel_type === 'm.thread' && <ThreadIndicator />}
                     <ReplyLayout
                       userColor={replyUsernameColor}
                       username={
                         <Text size="T300" truncate>
-                          <b>
-                            {getMemberDisplayName(room, replyDraft.userId) ??
-                              getMxIdLocalPart(replyDraft.userId) ??
-                              replyDraft.userId}
-                          </b>
+                          <b>{resolveReplyDisplayName(roomMembers, replyDraft.userId)}</b>
                         </Text>
                       }
                     >

@@ -27,10 +27,11 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue } from 'jotai';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
-import { useAllJoinedRoomsSet, useGetRoom } from '../../hooks/useGetRoom';
+import { useCore } from '../../hooks/useCore';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
+import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
 import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
-import { getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../utils/room';
+import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';
 import { nameInitials } from '../../utils/common';
 import { useListFocusIndex } from '../../hooks/useListFocusIndex';
 import { roomToUnreadAtom } from '../../state/room/roomToUnread';
@@ -153,7 +154,7 @@ type SearchProps = {
   requestClose: () => void;
 };
 export function Search({ requestClose }: SearchProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const { t } = useTranslation();
   const useAuthentication = useMediaAuthentication();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -168,7 +169,7 @@ export function Search({ requestClose }: SearchProps) {
   const requestMessageInputFocus = useRequestMessageInputFocus();
 
   const allRoomsSet = useAllJoinedRoomsSet();
-  const getRoom = useGetRoom(allRoomsSet);
+  const getRoom = useGetCoreRoom(allRoomsSet);
 
   const [parsedQuery, setParsedQuery] = useState<ParsedQuery>({
     query: '',
@@ -200,12 +201,43 @@ export function Search({ requestClose }: SearchProps) {
 
   const results = useMemo(() => {
     if (unreadMode) {
-      const unreadItems = buildUnreadPaletteItems(items, mx, roomToUnread, unreadPreviewLabels);
+      const session = core.auth.session.getSnapshot().value;
+      const unreadInputs = items
+        .filter((item) => item.category === PaletteCategory.Rooms && item.roomId)
+        .flatMap((item) => {
+          const { roomId } = item;
+          if (!roomId) return [];
+          const unread = roomToUnread.get(roomId);
+          if (!unread || (unread.total === 0 && unread.highlight === 0)) return [];
+          const timeline = core.timeline.liveTimeline(roomId).getSnapshot().value;
+          const members = core.rooms.members(roomId).getSnapshot().value;
+          const profiles: Record<
+            string,
+            { userId: string; displayName?: string; avatarUrl?: string }
+          > = {};
+          timeline.items.forEach((timelineItem) => {
+            if (profiles[timelineItem.sender]) return;
+            profiles[timelineItem.sender] = core.presence
+              .profile(timelineItem.sender)
+              .getSnapshot().value;
+          });
+          return [
+            {
+              item,
+              room: core.rooms.room(roomId).getSnapshot().value,
+              timeline,
+              members,
+              profiles,
+              unread,
+            },
+          ];
+        });
+      const unreadItems = buildUnreadPaletteItems(session, unreadInputs, unreadPreviewLabels);
       if (parsedQuery.query === '') return unreadItems;
       return unreadItems.filter((scored) => matchUnreadItem(scored.item, parsedQuery.query));
     }
     return parsedQuery.query === '' ? defaultResults.entries : searchItems(items, parsedQuery);
-  }, [items, mx, roomToUnread, unreadPreviewLabels, unreadMode, parsedQuery, defaultResults]);
+  }, [items, core, roomToUnread, unreadPreviewLabels, unreadMode, parsedQuery, defaultResults]);
 
   const listFocus = useListFocusIndex(results.length, 0);
 
@@ -412,13 +444,29 @@ export function Search({ requestClose }: SearchProps) {
                             before={
                               room ? (
                                 <Avatar size="200" radii={item.dm ? '400' : '300'}>
-                                  {item.dm || room.isSpaceRoom() ? (
+                                  {item.dm || room.isSpace ? (
                                     <RoomAvatar
                                       roomId={room.roomId}
                                       src={
                                         item.dm
-                                          ? getDirectRoomAvatarUrl(mx, room, 32, useAuthentication)
-                                          : getRoomAvatarUrl(mx, room, 32, useAuthentication)
+                                          ? resolveMediaUrl(
+                                              core,
+                                              toMediaRef(room.dmAvatarMxc ?? room.avatarMxc ?? '', {
+                                                width: 32,
+                                                height: 32,
+                                                resizeMethod: 'crop',
+                                              }),
+                                              { useAuthentication }
+                                            ) ?? undefined
+                                          : resolveMediaUrl(
+                                              core,
+                                              toMediaRef(room.avatarMxc ?? '', {
+                                                width: 32,
+                                                height: 32,
+                                                resizeMethod: 'crop',
+                                              }),
+                                              { useAuthentication }
+                                            ) ?? undefined
                                       }
                                       alt={room.name}
                                       renderFallback={() => (
@@ -430,8 +478,8 @@ export function Search({ requestClose }: SearchProps) {
                                   ) : (
                                     <RoomIcon
                                       size="100"
-                                      joinRule={room.getJoinRule()}
-                                      roomType={room.getType()}
+                                      joinRule={room.joinRule}
+                                      roomType={room.roomType}
                                     />
                                   )}
                                 </Avatar>

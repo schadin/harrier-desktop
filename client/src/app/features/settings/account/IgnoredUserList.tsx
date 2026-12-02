@@ -3,23 +3,24 @@ import { Box, Button, Chip, Icon, IconButton, Icons, Input, Spinner, Text, confi
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../styles.css';
 import { SettingTile } from '../../../components/setting-tile';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
+import { useCore } from '../../../hooks/useCore';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import { isUserId } from '../../../utils/matrix';
+import { setIgnoredUsers } from '../../../utils/coreRoomActions';
 import { useIgnoredUsers } from '../../../hooks/useIgnoredUsers';
 import { useAlive } from '../../../hooks/useAlive';
 
 function IgnoreUserInput({ userList }: { userList: string[] }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const [userId, setUserId] = useState<string>('');
   const alive = useAlive();
 
   const [ignoreState, ignore] = useAsyncCallback(
     useCallback(
       async (uId: string) => {
-        await mx.setIgnoredUsers([...userList, uId]);
+        await setIgnoredUsers(core, [...userList, uId]);
       },
-      [mx, userList]
+      [core, userList]
     )
   );
   const ignoring = ignoreState.status === AsyncStatus.Loading;
@@ -96,11 +97,15 @@ function IgnoreUserInput({ userList }: { userList: string[] }) {
 }
 
 function IgnoredUserChip({ userId, userList }: { userId: string; userList: string[] }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const [unignoreState, unignore] = useAsyncCallback(
     useCallback(
-      () => mx.setIgnoredUsers(userList.filter((uId) => uId !== userId)),
-      [mx, userId, userList]
+      () =>
+        setIgnoredUsers(
+          core,
+          userList.filter((uId) => uId !== userId)
+        ),
+      [core, userId, userList]
     )
   );
 

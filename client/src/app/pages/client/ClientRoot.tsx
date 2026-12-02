@@ -13,29 +13,26 @@ import {
   Spinner,
   Text,
 } from 'folds';
-import { HttpApiEvent, HttpApiEventHandlerMap, MatrixClient } from 'matrix-js-sdk';
 import FocusTrap from 'focus-trap-react';
 import React, { MouseEventHandler, ReactNode, useCallback, useEffect, useState } from 'react';
+import type { HarrierCore } from '@harrier/core';
 import {
   clearCacheAndReload,
   clearLoginData,
   initClient,
   logoutClient,
-  startClient,
 } from '../../../client/initMatrix';
 import { SplashScreen } from '../../components/splash-screen';
 import { ServerConfigsLoader } from '../../components/ServerConfigsLoader';
 import { CapabilitiesProvider } from '../../hooks/useCapabilities';
 import { MediaConfigProvider } from '../../hooks/useMediaConfig';
-import { MatrixClientProvider } from '../../hooks/useMatrixClient';
+import { CoreProvider } from '../../hooks/useCore';
 import { SpecVersions } from './SpecVersions';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { useSyncState } from '../../hooks/useSyncState';
 import { stopPropagation } from '../../utils/keyboard';
 import { SyncStatus } from './SyncStatus';
-import { AuthMetadataProvider } from '../../hooks/useAuthMetadata';
 import { getFallbackSession } from '../../state/sessions';
-import { clearSecretStorageKeys } from '../../../client/secretStorageKeys';
 import { AutoDiscovery } from './AutoDiscovery';
 
 function ClientRootLoading() {
@@ -49,7 +46,7 @@ function ClientRootLoading() {
   );
 }
 
-function ClientRootOptions({ mx }: { mx?: MatrixClient }) {
+function ClientRootOptions({ core }: { core?: HarrierCore }) {
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
 
   const handleToggle: MouseEventHandler<HTMLButtonElement> = (evt) => {
@@ -91,8 +88,8 @@ function ClientRootOptions({ mx }: { mx?: MatrixClient }) {
           >
             <Menu>
               <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
-                {mx && (
-                  <MenuItem onClick={() => clearCacheAndReload(mx)} size="300" radii="300">
+                {core && (
+                  <MenuItem onClick={() => clearCacheAndReload(core)} size="300" radii="300">
                     <Text as="span" size="T300" truncate>
                       Clear Cache and Reload
                     </Text>
@@ -100,8 +97,8 @@ function ClientRootOptions({ mx }: { mx?: MatrixClient }) {
                 )}
                 <MenuItem
                   onClick={() => {
-                    if (mx) {
-                      logoutClient(mx);
+                    if (core) {
+                      logoutClient(core);
                       return;
                     }
                     clearLoginData();
@@ -124,21 +121,15 @@ function ClientRootOptions({ mx }: { mx?: MatrixClient }) {
   );
 }
 
-const useLogoutListener = (mx?: MatrixClient) => {
-  useEffect(() => {
-    const handleLogout: HttpApiEventHandlerMap[HttpApiEvent.SessionLoggedOut] = async () => {
-      mx?.stopClient();
-      await mx?.clearStores();
-      clearSecretStorageKeys();
-      window.localStorage.clear();
-      window.location.reload();
-    };
-
-    mx?.on(HttpApiEvent.SessionLoggedOut, handleLogout);
-    return () => {
-      mx?.removeListener(HttpApiEvent.SessionLoggedOut, handleLogout);
-    };
-  }, [mx]);
+const useLogoutListener = (core?: HarrierCore) => {
+  useEffect(
+    () =>
+      core?.auth.onLoggedOut(() => {
+        window.localStorage.clear();
+        window.location.reload();
+      }),
+    [core]
+  );
 };
 
 type ClientRootProps = {
@@ -148,7 +139,7 @@ export function ClientRoot({ children }: ClientRootProps) {
   const [loading, setLoading] = useState(true);
   const { baseUrl, userId } = getFallbackSession() ?? {};
 
-  const [loadState, loadMatrix] = useAsyncCallback<MatrixClient, Error, []>(
+  const [loadState, loadMatrix] = useAsyncCallback<HarrierCore, Error, []>(
     useCallback(() => {
       const session = getFallbackSession();
       if (!session) {
@@ -157,12 +148,16 @@ export function ClientRoot({ children }: ClientRootProps) {
       return initClient(session);
     }, [])
   );
-  const mx = loadState.status === AsyncStatus.Success ? loadState.data : undefined;
-  const [startState, startMatrix] = useAsyncCallback<void, Error, [MatrixClient]>(
-    useCallback((m) => startClient(m), [])
+  const core = loadState.status === AsyncStatus.Success ? loadState.data : undefined;
+  const [startState, startMatrix] = useAsyncCallback<void, Error, [HarrierCore]>(
+    useCallback(async (currentCore) => {
+      const result = await currentCore.auth.start();
+      if (!result.ok) throw result.error;
+      await currentCore.crypto.refreshDevices();
+    }, [])
   );
 
-  useLogoutListener(mx);
+  useLogoutListener(core);
 
   useEffect(() => {
     if (loadState.status === AsyncStatus.Idle) {
@@ -171,15 +166,13 @@ export function ClientRoot({ children }: ClientRootProps) {
   }, [loadState, loadMatrix]);
 
   useEffect(() => {
-    if (mx && !mx.clientRunning) {
-      startMatrix(mx);
-    }
-  }, [mx, startMatrix]);
+    if (core) startMatrix(core);
+  }, [core, startMatrix]);
 
   useSyncState(
-    mx,
+    core,
     useCallback((state) => {
-      if (state === 'PREPARED') {
+      if (state === 'prepared') {
         setLoading(false);
       }
     }, [])
@@ -188,8 +181,8 @@ export function ClientRoot({ children }: ClientRootProps) {
   return (
     <AutoDiscovery userId={userId!} baseUrl={baseUrl!}>
       <SpecVersions baseUrl={baseUrl!}>
-        {mx && <SyncStatus mx={mx} />}
-        {loading && <ClientRootOptions mx={mx} />}
+        {core && <SyncStatus core={core} />}
+        {loading && <ClientRootOptions core={core} />}
         {(loadState.status === AsyncStatus.Error || startState.status === AsyncStatus.Error) && (
           <SplashScreen>
             <Box
@@ -207,7 +200,7 @@ export function ClientRoot({ children }: ClientRootProps) {
                   {startState.status === AsyncStatus.Error && (
                     <Text>{`Failed to start. ${startState.error.message}`}</Text>
                   )}
-                  <Button variant="Critical" onClick={mx ? () => startMatrix(mx) : loadMatrix}>
+                  <Button variant="Critical" onClick={core ? () => startMatrix(core) : loadMatrix}>
                     <Text as="span" size="B400">
                       Retry
                     </Text>
@@ -217,22 +210,20 @@ export function ClientRoot({ children }: ClientRootProps) {
             </Box>
           </SplashScreen>
         )}
-        {loading || !mx ? (
+        {loading || !core ? (
           <ClientRootLoading />
         ) : (
-          <MatrixClientProvider value={mx}>
+          <CoreProvider value={core}>
             <ServerConfigsLoader>
               {(serverConfigs) => (
                 <CapabilitiesProvider value={serverConfigs.capabilities ?? {}}>
                   <MediaConfigProvider value={serverConfigs.mediaConfig ?? {}}>
-                    <AuthMetadataProvider value={serverConfigs.authMetadata}>
-                      {children}
-                    </AuthMetadataProvider>
+                    {children}
                   </MediaConfigProvider>
                 </CapabilitiesProvider>
               )}
             </ServerConfigsLoader>
-          </MatrixClientProvider>
+          </CoreProvider>
         )}
       </SpecVersions>
     </AutoDiscovery>

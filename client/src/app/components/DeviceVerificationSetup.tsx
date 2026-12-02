@@ -1,4 +1,5 @@
-import React, { FormEventHandler, forwardRef, useCallback, useState } from 'react';
+import React, { FormEventHandler, forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import type { CoreError, VerificationSetupOperationView } from '@harrier/core';
 import {
   Dialog,
   Header,
@@ -14,156 +15,43 @@ import {
   Spinner,
 } from 'folds';
 import FileSaver from 'file-saver';
-import to from 'await-to-js';
-import { AuthDict, IAuthData, MatrixError, UIAuthCallback } from 'matrix-js-sdk';
 import { PasswordInput } from './password-input';
 import { ContainerColor } from '../styles/ContainerColor.css';
 import { copyToClipboard } from '../utils/dom';
-import { AsyncStatus, useAsyncCallback } from '../hooks/useAsyncCallback';
-import { clearSecretStorageKeys } from '../../client/secretStorageKeys';
 import { ActionUIA, ActionUIAFlowsLoader } from './ActionUIA';
-import { useMatrixClient } from '../hooks/useMatrixClient';
+import { createSetupVerificationController } from './setupVerificationController';
+import { useCore } from '../hooks/useCore';
 import { useAlive } from '../hooks/useAlive';
 import { UseStateProvider } from './UseStateProvider';
 
-type UIACallback<T> = (
-  authDict: AuthDict | null
-) => Promise<[IAuthData, undefined] | [undefined, T]>;
-
-type PerformAction<T> = (authDict: AuthDict | null) => Promise<T>;
-
-type UIAAction<T> = {
-  authData: IAuthData;
-  callback: UIACallback<T>;
-  cancelCallback: () => void;
-};
-
-function makeUIAAction<T>(
-  authData: IAuthData,
-  performAction: PerformAction<T>,
-  resolve: (data: T) => void,
-  reject: (error?: any) => void
-): UIAAction<T> {
-  const action: UIAAction<T> = {
-    authData,
-    callback: async (authDict) => {
-      const [error, data] = await to<T, MatrixError | Error>(performAction(authDict));
-
-      if (error instanceof MatrixError && error.httpStatus === 401) {
-        return [error.data as IAuthData, undefined];
-      }
-
-      if (error) {
-        reject(error);
-        throw error;
-      }
-
-      resolve(data);
-      return [undefined, data];
-    },
-    cancelCallback: reject,
-  };
-
-  return action;
-}
-
 type SetupVerificationProps = {
+  mode: 'enable' | 'reset';
   onComplete: (recoveryKey: string) => void;
+  onCancel: () => void;
 };
-function SetupVerification({ onComplete }: SetupVerificationProps) {
-  const mx = useMatrixClient();
+function SetupVerification({ mode, onComplete, onCancel }: SetupVerificationProps) {
+  const core = useCore();
   const alive = useAlive();
-
-  const [uiaAction, setUIAAction] = useState<UIAAction<void>>();
-  const [nextAuthData, setNextAuthData] = useState<IAuthData | null>(); // null means no next action.
-
-  const handleAction = useCallback(
-    async (authDict: AuthDict) => {
-      if (!uiaAction) {
-        throw new Error('Unexpected Error! UIA action is perform without data.');
-      }
-      if (alive()) {
-        setNextAuthData(null);
-      }
-      const [authData] = await uiaAction.callback(authDict);
-
-      if (alive() && authData) {
-        setNextAuthData(authData);
-      }
-    },
-    [uiaAction, alive]
-  );
-
-  const resetUIA = useCallback(() => {
-    if (!alive()) return;
-    setUIAAction(undefined);
-    setNextAuthData(undefined);
-  }, [alive]);
-
-  const authUploadDeviceSigningKeys: UIAuthCallback<void> = useCallback(
-    (makeRequest) =>
-      new Promise<void>((resolve, reject) => {
-        makeRequest(null)
-          .then(() => {
-            resolve();
-            resetUIA();
-          })
-          .catch((error) => {
-            if (error instanceof MatrixError && error.httpStatus === 401) {
-              const authData = error.data as IAuthData;
-              const action = makeUIAAction(
-                authData,
-                makeRequest as PerformAction<void>,
-                resolve,
-                (err) => {
-                  resetUIA();
-                  reject(err);
-                }
-              );
-              if (alive()) {
-                setUIAAction(action);
-              } else {
-                reject(new Error('Authentication failed! Failed to setup device verification.'));
-              }
-              return;
-            }
-            reject(error);
-          });
+  const [operation, setOperation] = useState<VerificationSetupOperationView>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<CoreError>();
+  const callbacksRef = useRef({ onComplete, onCancel });
+  callbacksRef.current = { onComplete, onCancel };
+  const controller = useMemo(
+    () =>
+      createSetupVerificationController({
+        core,
+        isAlive: alive,
+        onOperation: setOperation,
+        onLoading: setLoading,
+        onError: setError,
+        onComplete: (recoveryKey) => callbacksRef.current.onComplete(recoveryKey),
+        onCancel: () => callbacksRef.current.onCancel(),
       }),
-    [alive, resetUIA]
+    [alive, core]
   );
 
-  const [setupState, setup] = useAsyncCallback<void, Error, [string | undefined]>(
-    useCallback(
-      async (passphrase) => {
-        const crypto = mx.getCrypto();
-        if (!crypto) throw new Error('Unexpected Error! Crypto module not found!');
-
-        const recoveryKeyData = await crypto.createRecoveryKeyFromPassphrase(passphrase);
-        if (!recoveryKeyData.encodedPrivateKey) {
-          throw new Error('Unexpected Error! Failed to create recovery key.');
-        }
-        clearSecretStorageKeys();
-
-        await crypto.bootstrapSecretStorage({
-          createSecretStorageKey: async () => recoveryKeyData,
-          setupNewSecretStorage: true,
-        });
-
-        await crypto.bootstrapCrossSigning({
-          authUploadDeviceSigningKeys,
-          setupNewCrossSigning: true,
-        });
-
-        await crypto.resetKeyBackup();
-
-        onComplete(recoveryKeyData.encodedPrivateKey);
-      },
-      [mx, onComplete, authUploadDeviceSigningKeys]
-    )
-  );
-
-  const loading = setupState.status === AsyncStatus.Loading;
+  useEffect(() => () => controller.dispose(), [controller]);
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
     evt.preventDefault();
@@ -175,35 +63,14 @@ function SetupVerification({ onComplete }: SetupVerificationProps) {
     if (passphraseInput && passphraseInput.value.length > 0) {
       passphrase = passphraseInput.value;
     }
-
-    setup(passphrase);
+    controller.begin({ mode, passphrase });
   };
 
   return (
-    <Box as="form" onSubmit={handleSubmit} direction="Column" gap="400">
-      <Text size="T300">
-        Generate a <b>Recovery Key</b> for verifying identity if you do not have access to other
-        devices. Additionally, setup a passphrase as a memorable alternative.
-      </Text>
-      <Box direction="Column" gap="100">
-        <Text size="L400">Passphrase (Optional)</Text>
-        <PasswordInput name="passphraseInput" size="400" readOnly={loading} />
-      </Box>
-      <Button
-        type="submit"
-        disabled={loading}
-        before={loading && <Spinner size="200" variant="Primary" fill="Solid" />}
-      >
-        <Text size="B400">Continue</Text>
-      </Button>
-      {setupState.status === AsyncStatus.Error && (
-        <Text size="T200" style={{ color: color.Critical.Main }}>
-          <b>{setupState.error ? setupState.error.message : 'Unexpected Error!'}</b>
-        </Text>
-      )}
-      {nextAuthData !== null && uiaAction && (
+    <Box direction="Column" gap="400">
+      {operation?.phase === 'uia' ? (
         <ActionUIAFlowsLoader
-          authData={nextAuthData ?? uiaAction.authData}
+          authData={operation.challenge}
           unsupported={() => (
             <Text size="T200">
               Authentication steps to perform this action are not supported by client.
@@ -212,13 +79,36 @@ function SetupVerification({ onComplete }: SetupVerificationProps) {
         >
           {(ongoingFlow) => (
             <ActionUIA
-              authData={nextAuthData ?? uiaAction.authData}
+              authData={operation.challenge}
               ongoingFlow={ongoingFlow}
-              action={handleAction}
-              onCancel={uiaAction.cancelCallback}
+              action={controller.submit}
+              onCancel={controller.cancel}
             />
           )}
         </ActionUIAFlowsLoader>
+      ) : (
+        <Box as="form" onSubmit={handleSubmit} direction="Column" gap="400">
+          <Text size="T300">
+            Generate a <b>Recovery Key</b> for verifying identity if you do not have access to other
+            devices. Additionally, setup a passphrase as a memorable alternative.
+          </Text>
+          <Box direction="Column" gap="100">
+            <Text size="L400">Passphrase (Optional)</Text>
+            <PasswordInput name="passphraseInput" size="400" readOnly={loading} />
+          </Box>
+          <Button
+            type="submit"
+            disabled={loading}
+            before={loading && <Spinner size="200" variant="Primary" fill="Solid" />}
+          >
+            <Text size="B400">Continue</Text>
+          </Button>
+        </Box>
+      )}
+      {error && (
+        <Text size="T200" style={{ color: color.Critical.Main }}>
+          <b>{error.message}</b>
+        </Text>
       )}
     </Box>
   );
@@ -227,7 +117,7 @@ function SetupVerification({ onComplete }: SetupVerificationProps) {
 type RecoveryKeyDisplayProps = {
   recoveryKey: string;
 };
-function RecoveryKeyDisplay({ recoveryKey }: RecoveryKeyDisplayProps) {
+export function RecoveryKeyDisplay({ recoveryKey }: RecoveryKeyDisplayProps) {
   const [show, setShow] = useState(false);
 
   const handleCopy = () => {
@@ -309,7 +199,7 @@ export const DeviceVerificationSetup = forwardRef<HTMLDivElement, DeviceVerifica
           {recoveryKey ? (
             <RecoveryKeyDisplay recoveryKey={recoveryKey} />
           ) : (
-            <SetupVerification onComplete={setRecoveryKey} />
+            <SetupVerification mode="enable" onComplete={setRecoveryKey} onCancel={onCancel} />
           )}
         </Box>
       </Dialog>
@@ -347,7 +237,7 @@ export const DeviceVerificationReset = forwardRef<HTMLDivElement, DeviceVerifica
                 recoveryKey ? (
                   <RecoveryKeyDisplay recoveryKey={recoveryKey} />
                 ) : (
-                  <SetupVerification onComplete={setRecoveryKey} />
+                  <SetupVerification mode="reset" onComplete={setRecoveryKey} onCancel={onCancel} />
                 )
               }
             </UseStateProvider>
