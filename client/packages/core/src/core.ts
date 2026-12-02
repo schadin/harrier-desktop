@@ -73,6 +73,7 @@ export type CoreCapabilities = {
   readonly calls: boolean;
   readonly threads: boolean;
   readonly crypto: boolean;
+  readonly readOnly: boolean;
 };
 
 export type CoreResult<T> = { ok: true; value: T } | { ok: false; error: CoreError };

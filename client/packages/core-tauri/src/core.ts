@@ -36,13 +36,11 @@ import { createRemoteSnapshotStore } from './snapshot';
 import type { CoreTransport } from './transport';
 
 /**
- * Rust capabilities extend the JS contract with `readOnly`.
+ * Возможности Rust-движка.
  *
- * The JS engine reports `readOnly: false`, the Rust engine reports `true`.
+ * Rust сообщает `readOnly: true`, JS-движок сообщает `false`.
  */
-export type TauriCoreCapabilities = CoreCapabilities & {
-  readonly readOnly: boolean;
-};
+export type TauriCoreCapabilities = CoreCapabilities;
 
 export type TauriCore = Omit<HarrierCore, 'capabilities'> & {
   readonly capabilities: TauriCoreCapabilities;

@@ -309,7 +309,7 @@ const attachmentOf = (content: JsonObject): MessageAttachmentView | undefined =>
   };
 };
 
-const viaServersOf = (room: Room): readonly string[] => {
+const viaServersOf = (room: Room): string[] => {
   const serverOf = (userId: string) => {
     const separator = userId.indexOf(':');
     return separator > 0 ? userId.slice(separator + 1) : undefined;
@@ -3243,7 +3243,12 @@ export function createMatrixJsCore(
   });
 
   const core: HarrierCore = {
-    capabilities: { calls: true, threads: true, crypto: client.getCrypto() != null },
+    capabilities: {
+      calls: true,
+      threads: true,
+      crypto: client.getCrypto() != null,
+      readOnly: false,
+    },
     auth: {
       session: sessionStore,
       accessToken: () => client.getAccessToken() ?? null,

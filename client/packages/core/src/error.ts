@@ -1,28 +1,20 @@
-export type CoreErrorCode =
-  | 'unknown'
-  | 'network'
-  | 'unauthorized'
-  | 'forbidden'
-  | 'not-found'
-  | 'invalid-request'
-  | 'conflict'
-  | 'rate-limited'
-  | 'unsupported'
-  | 'cancelled';
+import type { CoreError as CoreErrorDto } from './generated/core';
+
+export type { CoreErrorCode } from './generated/core';
 
 export class CoreError extends Error {
-  readonly code: CoreErrorCode;
+  readonly code: CoreErrorDto['code'];
 
   readonly retryable: boolean;
 
   constructor(
-    code: CoreErrorCode,
+    code: CoreErrorDto['code'],
     message: string,
     retryable?: boolean,
-    readonly httpStatus?: number,
-    readonly errcode?: string,
+    readonly httpStatus?: CoreErrorDto['httpStatus'],
+    readonly errcode?: CoreErrorDto['errcode'],
     readonly data?: unknown,
-    readonly retryAfterMs?: number
+    readonly retryAfterMs?: CoreErrorDto['retryAfterMs']
   ) {
     super(message);
     this.name = 'CoreError';

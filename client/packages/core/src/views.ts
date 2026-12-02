@@ -1,36 +1,42 @@
+import type {
+  JsonValue,
+  Membership,
+  SendStatus,
+  TimelineItem,
+  UnreadCountView,
+} from './generated/core';
+
+export type {
+  DecryptionFailureCode,
+  DecryptionFailureReason,
+  JsonValue,
+  LoginResponseView,
+  Membership,
+  MessageAttachmentKind,
+  MessageAttachmentView,
+  MessageContentView,
+  NotificationMode,
+  ReactionCountView,
+  ReactionEventView,
+  RoomSummaryView,
+  RoomView,
+  SendStatus,
+  ServerDiscoveryView,
+  SessionView,
+  SyncPhase,
+  SyncView,
+  TimelineItem,
+  TimelineRelationView,
+  TimelineView,
+  UnreadCountView,
+} from './generated/core';
+
 export type RoomId = string;
 export type EventId = string;
 export type UserId = string;
 export type Timestamp = number;
 
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
-
-export type Membership = 'join' | 'invite' | 'leave' | 'ban' | 'knock';
-
-export type SendStatus = 'sending' | 'sent' | 'failed';
-
-export type DecryptionFailureCode =
-  | 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID'
-  | 'MEGOLM_KEY_WITHHELD'
-  | 'MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE'
-  | 'OLM_UNKNOWN_MESSAGE_INDEX'
-  | 'HISTORICAL_MESSAGE_NO_KEY_BACKUP'
-  | 'HISTORICAL_MESSAGE_BACKUP_UNCONFIGURED'
-  | 'HISTORICAL_MESSAGE_WORKING_BACKUP'
-  | 'HISTORICAL_MESSAGE_USER_NOT_JOINED'
-  | 'SENDER_IDENTITY_PREVIOUSLY_VERIFIED'
-  | 'UNSIGNED_SENDER_DEVICE'
-  | 'UNKNOWN_SENDER_DEVICE'
-  | 'UNKNOWN_ERROR';
-
-export type DecryptionFailureReason = 'missing-keys' | 'unknown-device' | 'unknown';
 
 export type MatrixEventView = {
   readonly event_id: string;
@@ -53,52 +59,6 @@ export type TimelineSourceView = {
   readonly edits: readonly TimelineEventSourceView[];
 };
 
-export type TimelineRelationView = {
-  readonly relType: string;
-  readonly eventId?: EventId;
-  readonly key?: string;
-  readonly inReplyTo?: EventId;
-};
-
-export type ReactionEventView = {
-  readonly eventId: EventId;
-  readonly sender: UserId;
-  readonly key: string;
-  readonly shortcode?: string;
-};
-
-export type SessionView = {
-  readonly userId: UserId;
-  readonly deviceId: string;
-  readonly ready: boolean;
-};
-
-export type SyncPhase = 'idle' | 'syncing' | 'prepared' | 'error' | 'stopped';
-
-export type SyncView = {
-  readonly phase: SyncPhase;
-  readonly error?: string;
-};
-
-export type UnreadCountView = {
-  readonly total: number;
-  readonly highlight: number;
-};
-
-export type NotificationMode = 'all' | 'mentions' | 'mute';
-
-export type RoomSummaryView = {
-  readonly roomId: RoomId;
-  readonly name: string;
-  readonly lastActiveTimestamp: Timestamp;
-  readonly membership: Membership;
-  readonly isDirect: boolean;
-  readonly isSpace: boolean;
-  readonly roomType?: string;
-  readonly unread?: UnreadCountView;
-  readonly notificationMode?: NotificationMode;
-};
-
 export type FederatedRoomSummaryView = {
   readonly roomId: RoomId;
   readonly name?: string;
@@ -117,24 +77,6 @@ export type RoomAliasesView = {
   readonly local: readonly string[];
 };
 
-export type RoomView = RoomSummaryView & {
-  readonly topic?: string;
-  readonly encrypted: boolean;
-  readonly guestCanJoin?: boolean;
-  readonly memberCount?: number;
-  readonly historyVisibility?: string;
-  readonly joinRule?: string;
-  readonly joinRuleContent?: JsonObject;
-  readonly roomType?: string;
-  readonly roomVersion?: string;
-  readonly canonicalAlias?: string;
-  readonly dmUserId?: string;
-  readonly avatarMxc?: string;
-  readonly dmAvatarMxc?: string;
-  readonly viaServers: readonly string[];
-  readonly spaceChildren: readonly string[];
-};
-
 export type MemberView = {
   readonly userId: UserId;
   readonly displayName: string;
@@ -144,96 +86,6 @@ export type MemberView = {
   readonly powerLevel: number;
   readonly joinedAt?: Timestamp;
   readonly leftBySelf?: boolean;
-};
-
-export type MessageAttachmentKind = 'image' | 'video' | 'audio' | 'file' | 'location';
-
-export type MessageAttachmentView = {
-  readonly kind: MessageAttachmentKind;
-  readonly mxcUrl?: string;
-  readonly filename?: string;
-  readonly mimetype?: string;
-  readonly size?: number;
-  readonly width?: number;
-  readonly height?: number;
-  readonly duration?: number;
-  readonly geoUri?: string;
-};
-
-export type MessageContentView = {
-  readonly msgtype: string;
-  readonly body: string;
-  readonly formattedBody?: string;
-  readonly format?: string;
-  readonly attachment?: MessageAttachmentView;
-  readonly raw: JsonObject;
-};
-
-export type ReactionCountView = {
-  readonly key: string;
-  readonly count: number;
-  readonly senders: readonly UserId[];
-  readonly shortcode?: string;
-  readonly events: readonly ReactionEventView[];
-};
-
-type TimelineBase = {
-  readonly eventId: EventId;
-  readonly roomId: RoomId;
-  readonly sender: UserId;
-  readonly timestamp: Timestamp;
-  readonly eventType: string;
-  readonly preview: string;
-  readonly relation?: TimelineRelationView;
-  readonly reactions?: readonly ReactionCountView[];
-};
-
-export type TimelineItem =
-  | (TimelineBase & {
-      readonly kind: 'message';
-      readonly content: MessageContentView;
-      readonly status: SendStatus;
-      readonly localId?: string;
-      readonly edited?: boolean;
-      readonly editEventId?: EventId;
-      readonly replyTo?: EventId;
-      readonly readBy?: readonly UserId[];
-      readonly threadRoot?: EventId;
-    })
-  | (TimelineBase & {
-      readonly kind: 'sticker';
-      readonly content: JsonObject;
-    })
-  | (TimelineBase & {
-      readonly kind: 'state';
-      readonly stateKey: string;
-      readonly content: JsonObject;
-      readonly prevContent?: JsonObject;
-    })
-  | (TimelineBase & {
-      readonly kind: 'encrypted';
-      readonly content: JsonObject;
-      readonly failure?: DecryptionFailureReason;
-      readonly failureCode?: DecryptionFailureCode;
-    })
-  | (TimelineBase & {
-      readonly kind: 'redacted';
-      readonly redactionReason?: string;
-      readonly redactionEventId?: EventId;
-    })
-  | (TimelineBase & {
-      readonly kind: 'unsupported';
-      readonly content: JsonObject;
-    });
-
-export type TimelineView = {
-  readonly roomId: RoomId;
-  readonly items: readonly TimelineItem[];
-  readonly hasBackwardHistory: boolean;
-  readonly readUpTo?: EventId;
-  /** Index of the first displayed item after the own read receipt, when its target is loaded. */
-  readonly unreadStartIndex?: number;
-  readonly focusedEventId?: EventId;
 };
 
 export type TimelineRangeEventView = {
@@ -264,11 +116,6 @@ export type TimelineRangePage = {
   readonly nextToken?: string;
 };
 
-export type ServerDiscoveryView = {
-  readonly 'm.homeserver': { readonly base_url: string };
-  readonly [key: string]: unknown;
-};
-
 export type IdentityProviderView = {
   readonly id?: string;
   readonly name?: string;
@@ -288,12 +135,6 @@ export type LoginFlowsView = {
 export type LoginRequestView = {
   readonly type?: string;
   readonly [key: string]: unknown;
-};
-
-export type LoginResponseView = {
-  readonly accessToken: string;
-  readonly deviceId: string;
-  readonly userId: string;
 };
 
 export type RegisterResponseView = {
