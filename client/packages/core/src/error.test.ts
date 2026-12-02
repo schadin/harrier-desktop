@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { CoreError, toCoreError, type CoreErrorCode } from './error';
+import type {
+  CoreError as CoreErrorDto,
+  CoreErrorCode as GeneratedCoreErrorCode,
+} from './generated/core';
 
 const stableCodes: CoreErrorCode[] = [
   'unknown',
@@ -56,5 +60,39 @@ describe('toCoreError', () => {
     expect(err.code).toBe('unknown');
     expect(err.message).toBe('boom');
     expect(err.retryable).toBe(false);
+  });
+});
+
+describe('CoreError DTO compatibility', () => {
+  it('accepts the generated DTO fields in the constructor', () => {
+    const dto: CoreErrorDto = {
+      code: 'rate-limited',
+      message: 'Slow down',
+      retryable: true,
+      httpStatus: 429,
+      errcode: 'M_LIMIT_EXCEEDED',
+      retryAfterMs: 1500,
+    };
+    const error = new CoreError(
+      dto.code,
+      dto.message,
+      dto.retryable,
+      dto.httpStatus,
+      dto.errcode,
+      dto.data,
+      dto.retryAfterMs
+    );
+
+    expect(error).toMatchObject({
+      code: 'rate-limited',
+      retryable: true,
+      httpStatus: 429,
+      errcode: 'M_LIMIT_EXCEEDED',
+      retryAfterMs: 1500,
+    });
+  });
+
+  it('shares the error code union with the generated DTO', () => {
+    expectTypeOf<CoreErrorCode>().toEqualTypeOf<GeneratedCoreErrorCode>();
   });
 });
