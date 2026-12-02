@@ -2,7 +2,7 @@ import React from 'react';
 import { SpaceSettings } from './SpaceSettings';
 import { Modal500 } from '../../components/Modal500';
 import { useCloseSpaceSettings, useSpaceSettingsState } from '../../state/hooks/spaceSettings';
-import { useAllJoinedRoomsSet } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
 import { SpaceSettingsState } from '../../state/spaceSettings';
 import { RoomProvider } from '../../hooks/useRoom';

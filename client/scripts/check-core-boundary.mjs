@@ -3,9 +3,11 @@ import path from 'node:path';
 import ts from 'typescript';
 
 const root = process.cwd();
-const adapter = path.join(root, 'packages/core-matrix-js');
-const contract = path.join(root, 'packages/core/src');
+const adapterDir = path.join(root, 'packages/core-matrix-js');
+const adapterIndex = path.join(adapterDir, 'src/index.ts');
 const errors = [];
+
+const rel = (file) => path.relative(root, file).split(path.sep).join('/');
 
 const walk = (dir, visit) => {
   if (!fs.existsSync(dir)) return;
@@ -13,28 +15,46 @@ const walk = (dir, visit) => {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(file, visit);
-    } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) {
+    } else if (/\.(ts|tsx|js|jsx|mts|cts)$/.test(entry.name)) {
       visit(file);
     }
   });
 };
 
-const imports = (file) => {
+const isAdapterFile = (file) => file.startsWith(`${adapterDir}${path.sep}`);
+const isTestFile = (file) =>
+  /\.test\.[tj]sx?$/.test(rel(file)) || /(^|\/)__tests__\//.test(rel(file));
+
+const parse = (file) => {
   const text = fs.readFileSync(file, 'utf8');
-  const pattern = /(?:from\s*|import\s*)['"]([^'"]+)['"]/g;
-  return Array.from(text.matchAll(pattern), (match) => match[1]);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  return { text, source };
 };
 
-const forbiddenLegacyIdentifiers = new Set(['EventTimelineSetHandlerMap']);
+const getModuleSpecifier = (node) => {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    return node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)
+      ? node.moduleSpecifier.text
+      : null;
+  }
+  if (
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+  ) {
+    const [arg] = node.arguments;
+    return arg && ts.isStringLiteral(arg) ? arg.text : null;
+  }
+  return null;
+};
 
-const legacyIdentifiers = (file) => {
-  const text = fs.readFileSync(file, 'utf8');
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+const collectImports = (file, source) => {
   const found = [];
   const visit = (node) => {
-    if (ts.isIdentifier(node) && forbiddenLegacyIdentifiers.has(node.text)) {
+    const specifier = getModuleSpecifier(node);
+    if (specifier) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-      found.push({ identifier: node.text, line: line + 1 });
+      found.push({ specifier, line: line + 1, node });
     }
     ts.forEachChild(node, visit);
   };
@@ -42,40 +62,252 @@ const legacyIdentifiers = (file) => {
   return found;
 };
 
-const checkLegacyIdentifiers = (file) => {
-  legacyIdentifiers(file).forEach(({ identifier, line }) => {
-    errors.push(`${path.relative(root, file)}: ${identifier} вне core-matrix-js (строка ${line})`);
+const rawIdentifiers = new Set([
+  'getMatrixClient',
+  'registerMatrixClient',
+  'useMatrixClient',
+  'createMatrixJsClient',
+  'createMatrixJsCore',
+  'CallWidgetDriver',
+  'MatrixClientLike',
+  'MatrixClientCommandsLike',
+  'MatrixClientCallLike',
+  'MatrixClientCallEventEmitterLike',
+  'MatrixCryptoLike',
+  'MatrixEventLike',
+  'RoomLike',
+  'RoomMemberLike',
+  'RoomStateLike',
+  'RelationsLike',
+  'RelationsContainerLike',
+  'EventTimelineSetLike',
+  'EventTimelineLike',
+  'TimelineEventHandler',
+  'MatrixClientCallEventMap',
+  'EventTimelineSetHandlerMap',
+  'GeneratedSecretStorageKeyLike',
+  'UploadProgressLike',
+  'UploadResponseLike',
+  'UploadOptionsLike',
+  'MatrixHttpLike',
+  'MatrixErrorLike',
+  'MatrixErrorData',
+  'LegacyMatrixError',
+  'MatrixContent',
+  'ClientEvent',
+  'RoomEvent',
+  'MatrixEventEvent',
+  'RoomStateEvent',
+  'NotificationCountType',
+  'EventTimelineDirection',
+]);
+
+const sdkEventMapKeys = new Set([
+  'Room.timeline',
+  'RoomState.events',
+  'Event.decrypted',
+  'toDeviceEvent',
+]);
+
+const checkRawIdentifiers = (file, source) => {
+  const visit = (node) => {
+    if (ts.isIdentifier(node) && rawIdentifiers.has(node.text)) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      errors.push(`${rel(file)}: raw идентификатор ${node.text} вне adapter (строка ${line})`);
+    }
+    if (
+      ts.isLiteralTypeNode(node) &&
+      ts.isStringLiteral(node.literal) &&
+      sdkEventMapKeys.has(node.literal.text)
+    ) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      errors.push(
+        `${rel(file)}: raw event map key ${node.literal.text} вне adapter (строка ${line})`
+      );
+    }
+    if (
+      ts.isPropertySignature(node) &&
+      ts.isStringLiteral(node.name) &&
+      sdkEventMapKeys.has(node.name.text)
+    ) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      errors.push(`${rel(file)}: raw event map key ${node.name.text} вне adapter (строка ${line})`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+};
+
+const isSdkSpecifier = (specifier) =>
+  specifier === 'matrix-js-sdk' || specifier.startsWith('matrix-js-sdk/');
+
+const isWidgetApiSpecifier = (specifier) =>
+  specifier === 'matrix-widget-api' || specifier.startsWith('matrix-widget-api/');
+
+const checkImports = (file, source) => {
+  const records = collectImports(file, source);
+  records.forEach(({ specifier, line }) => {
+    if (isSdkSpecifier(specifier) && !isAdapterFile(file)) {
+      errors.push(`${rel(file)}: SDK вне core-matrix-js (${specifier}, строка ${line})`);
+    }
+    if (isWidgetApiSpecifier(specifier) && rel(file).startsWith('packages/core/src/')) {
+      errors.push(
+        `${rel(file)}: matrix-widget-api в публичном core (${specifier}, строка ${line})`
+      );
+    }
+  });
+};
+
+const authFactoryAllowlist = new Set([
+  'src/app/components/AuthFlowsLoader.tsx',
+  'src/app/hooks/usePasswordEmail.ts',
+  'src/app/hooks/useRegisterEmail.ts',
+  'src/app/pages/auth/SSOLogin.tsx',
+  'src/app/pages/auth/login/loginUtil.ts',
+  'src/app/pages/auth/register/registerUtil.ts',
+  'src/app/pages/auth/reset-password/resetPasswordUtil.ts',
+  'src/app/pages/client/AutoDiscovery.tsx',
+]);
+
+const checkCoreMatrixJsImportsInSrc = (file, source) => {
+  const fileRel = rel(file);
+  if (!fileRel.startsWith('src/')) return;
+  collectImports(file, source).forEach(({ specifier, line, node }) => {
+    const isCoreMatrixJs =
+      specifier === '@harrier/core-matrix-js' || specifier.startsWith('@harrier/core-matrix-js/');
+    const isRelativeAdapter =
+      specifier.includes('packages/core-matrix-js/src') || specifier.includes('core-matrix-js/src');
+    if (!isCoreMatrixJs && !isRelativeAdapter) return;
+
+    if (specifier !== '@harrier/core-matrix-js') {
+      errors.push(`${fileRel}: запрещённый deep/relative import ${specifier} (строка ${line})`);
+      return;
+    }
+
+    if (!ts.isImportDeclaration(node)) {
+      errors.push(
+        `${fileRel}: запрещённый non-import use of @harrier/core-matrix-js (строка ${line})`
+      );
+      return;
+    }
+
+    const clause = node.importClause;
+    if (
+      !clause ||
+      clause.name ||
+      !clause.namedBindings ||
+      !ts.isNamedImports(clause.namedBindings)
+    ) {
+      errors.push(
+        `${fileRel}: запрещённый default/namespace import @harrier/core-matrix-js (строка ${line})`
+      );
+      return;
+    }
+
+    clause.namedBindings.elements.forEach((element) => {
+      const imported = (element.propertyName ?? element.name).text;
+      const ok =
+        (imported === 'createMatrixJsCoreFromSession' ||
+          imported === 'MatrixJsSession' ||
+          imported === 'MatrixJsCoreOptions') &&
+        fileRel === 'src/client/initMatrix.ts';
+      const okAuth = imported === 'createAuthOperations' && authFactoryAllowlist.has(fileRel);
+      if (!ok && !okAuth) {
+        errors.push(
+          `${fileRel}: запрещённый import ${imported} из @harrier/core-matrix-js (строка ${line})`
+        );
+      }
+    });
+  });
+};
+
+const expectedIndex = new Map([
+  [
+    './session',
+    new Map([
+      ['createMatrixJsCoreFromSession', 'value'],
+      ['MatrixJsSession', 'type'],
+      ['MatrixJsCoreOptions', 'type'],
+    ]),
+  ],
+  ['./auth', new Map([['createAuthOperations', 'value']])],
+]);
+
+const checkAdapterIndex = () => {
+  if (!fs.existsSync(adapterIndex)) return;
+  const { source } = parse(adapterIndex);
+  const actual = new Map();
+  source.statements.forEach((statement) => {
+    if (
+      !ts.isExportDeclaration(statement) ||
+      !statement.moduleSpecifier ||
+      !ts.isStringLiteral(statement.moduleSpecifier)
+    ) {
+      errors.push(`${rel(adapterIndex)}: запрещённый export в public index`);
+      return;
+    }
+    if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) {
+      errors.push(`${rel(adapterIndex)}: запрещённый export * / namespace в public index`);
+      return;
+    }
+    const from = statement.moduleSpecifier.text;
+    const bySource = actual.get(from) ?? new Map();
+    statement.exportClause.elements.forEach((element) => {
+      if (element.propertyName) {
+        errors.push(`${rel(adapterIndex)}: запрещённый alias export ${element.name.text}`);
+        return;
+      }
+      const name = element.name.text;
+      const kind = statement.isTypeOnly || element.isTypeOnly ? 'type' : 'value';
+      bySource.set(name, kind);
+    });
+    actual.set(from, bySource);
+  });
+
+  expectedIndex.forEach((names, from) => {
+    const actualNames = actual.get(from) ?? new Map();
+    names.forEach((kind, name) => {
+      if (!actualNames.has(name))
+        errors.push(`${rel(adapterIndex)}: отсутствует обязательный export ${name}`);
+      else if (actualNames.get(name) !== kind)
+        errors.push(`${rel(adapterIndex)}: неверный kind для ${name}`);
+    });
+  });
+  actual.forEach((names, from) => {
+    const expectedNames = expectedIndex.get(from);
+    if (!expectedNames) {
+      names.forEach((_kind, name) =>
+        errors.push(`${rel(adapterIndex)}: запрещённый export ${name} из ${from}`)
+      );
+      return;
+    }
+    names.forEach((_kind, name) => {
+      if (!expectedNames.has(name)) errors.push(`${rel(adapterIndex)}: запрещённый export ${name}`);
+    });
   });
 };
 
 walk(path.join(root, 'src'), (file) => {
-  imports(file).forEach((specifier) => {
-    if (specifier === 'matrix-js-sdk' || specifier.startsWith('matrix-js-sdk/')) {
-      errors.push(`${path.relative(root, file)}: SDK вне core-matrix-js (${specifier})`);
-    }
-  });
-  checkLegacyIdentifiers(file);
+  if (isTestFile(file)) return;
+  const { source } = parse(file);
+  checkImports(file, source);
+  checkRawIdentifiers(file, source);
+  checkCoreMatrixJsImportsInSrc(file, source);
 });
 
 walk(path.join(root, 'packages'), (file) => {
-  if (!file.startsWith(`${adapter}${path.sep}`)) {
-    imports(file).forEach((specifier) => {
-      if (specifier === 'matrix-js-sdk' || specifier.startsWith('matrix-js-sdk/')) {
-        errors.push(`${path.relative(root, file)}: SDK вне core-matrix-js (${specifier})`);
-      }
-    });
-    checkLegacyIdentifiers(file);
+  if (isTestFile(file)) return;
+  const { source } = parse(file);
+  checkImports(file, source);
+  if (!isAdapterFile(file)) checkRawIdentifiers(file, source);
+  if (isAdapterFile(file) && rel(file) === 'packages/core-matrix-js/src/index.ts') {
+    // index is checked separately for exact allowlist
   }
 });
 
-walk(contract, (file) => {
-  imports(file).forEach((specifier) => {
-    if (specifier === 'matrix-js-sdk' || specifier.startsWith('matrix-js-sdk/')) {
-      errors.push(`${path.relative(root, file)}: SDK в публичном контракте (${specifier})`);
-    }
-  });
-});
+checkAdapterIndex();
 
+// f3 scoped checks preserved
 const scopedFiles = new Set([
   'src/app/pages/client/inbox/Notifications.tsx',
   'src/app/pages/client/ClientNonUIFeatures.tsx',
@@ -122,8 +354,7 @@ const forbiddenScopedCalls = [
 ];
 
 const hasIdentifier = (file, name) => {
-  const text = fs.readFileSync(file, 'utf8');
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const { source } = parse(file);
   let found = false;
   const visit = (node) => {
     if (found) return;
@@ -135,30 +366,31 @@ const hasIdentifier = (file, name) => {
 };
 
 walk(path.join(root, 'src'), (file) => {
-  const rel = path.relative(root, file).split(path.sep).join('/');
-  if (!scopedFiles.has(rel)) return;
+  const fileRel = rel(file);
+  if (isTestFile(file)) return;
+  if (!scopedFiles.has(fileRel)) return;
   const text = fs.readFileSync(file, 'utf8');
 
   forbiddenScopedImports.forEach((name) => {
     if (text.includes(name)) {
-      errors.push(`${rel}: запрещённый raw/import ${name} в f3 scope`);
+      errors.push(`${fileRel}: запрещённый raw/import ${name} в f3 scope`);
     }
   });
 
   forbiddenScopedIdentifiers.forEach((name) => {
     if (hasIdentifier(file, name)) {
-      errors.push(`${rel}: запрещённый raw идентификатор ${name} в f3 scope`);
+      errors.push(`${fileRel}: запрещённый raw идентификатор ${name} в f3 scope`);
     }
   });
 
   forbiddenScopedCalls.forEach((call) => {
     if (text.includes(call)) {
-      errors.push(`${rel}: запрещённый raw call ${call} в f3 scope`);
+      errors.push(`${fileRel}: запрещённый raw call ${call} в f3 scope`);
     }
   });
 
-  if (noContextFiles.has(rel) && text.includes('core.timeline.event(')) {
-    errors.push(`${rel}: core.timeline.event( запрещён в f3 inbox/search`);
+  if (noContextFiles.has(fileRel) && text.includes('core.timeline.event(')) {
+    errors.push(`${fileRel}: core.timeline.event( запрещён в f3 inbox/search`);
   }
 });
 
@@ -167,23 +399,23 @@ const deletedFiles = [
   'src/app/features/room/message/EncryptedContent.tsx',
 ];
 
-deletedFiles.forEach((rel) => {
-  if (fs.existsSync(path.join(root, rel))) {
-    errors.push(`${rel}: файл должен быть удалён после f3`);
+deletedFiles.forEach((fileRel) => {
+  if (fs.existsSync(path.join(root, fileRel))) {
+    errors.push(`${fileRel}: файл должен быть удалён после f3`);
   }
 });
 
 walk(path.join(root, 'src'), (file) => {
-  const rel = path.relative(root, file).split(path.sep).join('/');
-  if (/\.test\.[tj]sx?$/.test(rel)) return;
+  const fileRel = rel(file);
+  if (isTestFile(file)) return;
   const text = fs.readFileSync(file, 'utf8');
   if (
     /(?:from\s+['"][^'"]*useMatrixEventRenderer['"]|import\s+.*useMatrixEventRenderer)/.test(text)
   ) {
-    errors.push(`${rel}: useMatrixEventRenderer должен иметь 0 consumers после f3`);
+    errors.push(`${fileRel}: useMatrixEventRenderer должен иметь 0 consumers после f3`);
   }
   if (/(?:from\s+['"][^'"]*EncryptedContent['"]|\bEncryptedContent\b)/.test(text)) {
-    errors.push(`${rel}: EncryptedContent должен иметь 0 consumers после f3`);
+    errors.push(`${fileRel}: EncryptedContent должен иметь 0 consumers после f3`);
   }
 });
 

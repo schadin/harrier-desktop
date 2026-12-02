@@ -39,7 +39,7 @@ import {
 import { useRoomNavigate } from '../../hooks/useRoomNavigate';
 import { useDirectRooms } from '../../pages/client/direct/useDirectRooms';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
-import { useAllJoinedRoomsSet } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
 import { useRoomSortSource } from '../../hooks/useRoomSort';
 import { RoomAvatar, RoomIcon } from '../room-avatar';

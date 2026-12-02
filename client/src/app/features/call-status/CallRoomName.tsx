@@ -9,7 +9,7 @@ import { useOrphanSpaces } from '../../state/hooks/roomList';
 import { useCore } from '../../hooks/useCore';
 import { allRoomsAtom } from '../../state/room-list/roomList';
 import { mDirectAtom } from '../../state/mDirectList';
-import { useAllJoinedRoomsSet } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
 import { useRoomNavigate } from '../../hooks/useRoomNavigate';
 import { useCoreRoom } from '../../hooks/useCoreRoom';

@@ -1,9 +1,6 @@
 import type { RoomView } from '@harrier/core';
-import { getMatrixClient } from '@harrier/core-matrix-js';
 import React, { createContext, ReactNode, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useCore } from './useCore';
-
-type LegacyRoom = NonNullable<ReturnType<ReturnType<typeof getMatrixClient>['getRoom']>>;
 
 const emptySpaceSnapshot = { revision: 0, value: null } as const;
 const getEmptySpaceSnapshot = () => emptySpaceSnapshot;
@@ -40,10 +37,4 @@ export function useRequiredCoreSpace(): RoomView {
   if (!spaceId) throw new Error('Space not provided!');
   if (!space) throw new Error(`Space ${spaceId} not found!`);
   return space;
-}
-
-export function useSpaceOptionally(): LegacyRoom | null {
-  const core = useCore();
-  const roomId = useSpaceId();
-  return roomId ? getMatrixClient(core).getRoom(roomId) : null;
 }

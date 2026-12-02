@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { AccountDataEvent, MDirectContent } from '../../types/matrix/accountData';
 import { useAccountData } from './useAccountData';
-import { useAllJoinedRoomsSet } from './useGetRoom';
+import { useAllJoinedRoomsSet } from './useAllJoinedRoomsSet';
 import { useGetCoreRoom } from './useGetCoreRoom';
 
 export const useDirectUsers = (): string[] => {

@@ -113,7 +113,6 @@ import type { AuthDict } from 'matrix-js-sdk/lib/interactive-auth';
 import { VerificationMethod } from 'matrix-js-sdk/lib/types';
 import { decryptAttachment } from 'browser-encrypt-attachment';
 import { createCallsController } from './call/calls';
-import { registerMatrixClient } from './legacy';
 import { normalizeMatrixError } from './error';
 import {
   decryptionFailureCode,
@@ -126,8 +125,8 @@ import { isPlainRecord, numberOrUndefined, stringOrUndefined, toPlainJsonObject 
 import {
   resolveMatrixJsSecretStorage,
   revokeMatrixJsSecretStorageCallbacks,
-  type SecretStorageKeyStore,
 } from './secretStorageKeys';
+import type { MatrixJsCoreOptions } from './session';
 
 const MEMBERSHIPS: readonly Membership[] = ['join', 'invite', 'leave', 'ban', 'knock'];
 
@@ -1005,9 +1004,7 @@ const isUnreadRoom = (room: Room): boolean => {
   return true;
 };
 
-export type MatrixJsCoreOptions = {
-  readonly secretStorageKeys?: SecretStorageKeyStore;
-};
+export type { MatrixJsCoreOptions } from './session';
 
 type Deferred<T> = {
   readonly promise: Promise<T>;
@@ -5135,6 +5132,5 @@ export function createMatrixJsCore(
       },
     },
   };
-  registerMatrixClient(core, client);
   return core;
 }

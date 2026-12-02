@@ -1,10 +1,7 @@
 import React, { createContext, ReactNode, useContext, useSyncExternalStore } from 'react';
 import type { RoomView } from '@harrier/core';
-import { getMatrixClient } from '@harrier/core-matrix-js';
 import { useCore } from './useCore';
 import { useCoreRoom } from './useCoreRoom';
-
-type LegacyRoom = NonNullable<ReturnType<ReturnType<typeof getMatrixClient>['getRoom']>>;
 
 const RoomIdContext = createContext<string | null>(null);
 
@@ -32,14 +29,6 @@ export function useCoreRoomFromContext(): RoomView | null {
 export function useRequiredCoreRoomFromContext(): RoomView {
   const roomId = useRoomId();
   const room = useCoreRoom(roomId);
-  if (!room) throw new Error(`Room ${roomId} not found!`);
-  return room;
-}
-
-export function useRoom(): LegacyRoom {
-  const core = useCore();
-  const roomId = useRoomId();
-  const room = getMatrixClient(core).getRoom(roomId);
   if (!room) throw new Error(`Room ${roomId} not found!`);
   return room;
 }

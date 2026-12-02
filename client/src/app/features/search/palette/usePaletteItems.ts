@@ -11,7 +11,7 @@ import { useDirects, useRooms, useSpaces } from '../../../state/hooks/roomList';
 import { mDirectAtom } from '../../../state/mDirectList';
 import { allRoomsAtom } from '../../../state/room-list/roomList';
 import { roomToUnreadAtom } from '../../../state/room/roomToUnread';
-import { useAllJoinedRoomsSet } from '../../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../../../hooks/useGetCoreRoom';
 import { getMxIdLocalPart } from '../../../utils/matrix';
 import { getDirectCreatePath } from '../../../pages/pathUtils';

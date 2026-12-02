@@ -70,7 +70,10 @@ describe('core contract boundary', () => {
 
   it('lets the adapter own client crypto callbacks and persisted key loading', () => {
     const source = readTarget('src/client/initMatrix.ts');
-    expect(source).toContain('createMatrixJsClient(session)');
+    expect(source).toContain('createMatrixJsCoreFromSession(session)');
+    expect(source).not.toContain('createMatrixJsClient');
+    expect(source).not.toContain('createMatrixJsCore(');
+    expect(source).not.toContain('MatrixClient');
     expect(source).not.toContain('cryptoCallbacks');
     expect(source).not.toContain('loadSecretStorageKeys');
     expect(source).not.toContain('./secretStorageKeys');

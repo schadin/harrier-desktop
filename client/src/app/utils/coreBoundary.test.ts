@@ -46,7 +46,7 @@ describe('core boundary CLI', () => {
     });
 
     expectRejected(result);
-    expect(result.stderr).toContain('src/legacy.ts: SDK вне core-matrix-js (matrix-js-sdk)');
+    expect(result.stderr).toContain('src/legacy.ts: SDK вне core-matrix-js (matrix-js-sdk');
   });
 
   it('accepts matrix-js-sdk imports in the core-matrix-js adapter', () => {
@@ -137,5 +137,71 @@ describe('core boundary CLI', () => {
         "import type { RoomView, TimelineItem, NotificationView, SessionView } from '@harrier/core';\nexport type X = RoomView | TimelineItem | NotificationView | SessionView;\n",
     });
     expectAccepted(result);
+  });
+
+  it('rejects forbidden raw identifiers in src', () => {
+    const result = runBoundary({
+      'src/legacy.ts': 'export const x = (core: any) => getMatrixClient(core);\n',
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('getMatrixClient');
+  });
+
+  it('rejects forbidden raw structural types in src', () => {
+    const result = runBoundary({
+      'src/legacy.ts': 'export type X = RoomLike;\n',
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('RoomLike');
+  });
+
+  it('accepts adapter-internal raw identifiers outside public index', () => {
+    const result = runBoundary({
+      'packages/core-matrix-js/src/internal.ts': `${sdkClientImport}export const x = (client: MatrixClient) => client;\n`,
+      'packages/core-matrix-js/src/index.ts':
+        "export { createMatrixJsCoreFromSession } from './session';\nexport { createAuthOperations } from './auth';\nexport type { MatrixJsSession, MatrixJsCoreOptions } from './session';\n",
+    });
+    expectAccepted(result);
+  });
+
+  it('rejects adapter public index exports outside allowlist', () => {
+    const result = runBoundary({
+      'packages/core-matrix-js/src/index.ts':
+        "export { createMatrixJsCoreFromSession } from './session';\nexport { createAuthOperations } from './auth';\nexport { createMatrixJsClient } from './session';\nexport type { MatrixJsSession, MatrixJsCoreOptions } from './session';\n",
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('createMatrixJsClient');
+  });
+
+  it('accepts exact adapter public index allowlist', () => {
+    const result = runBoundary({
+      'packages/core-matrix-js/src/index.ts':
+        "export { createMatrixJsCoreFromSession } from './session';\nexport { createAuthOperations } from './auth';\nexport type { MatrixJsSession, MatrixJsCoreOptions } from './session';\n",
+    });
+    expectAccepted(result);
+  });
+
+  it('allows only documented core-matrix-js factory imports in src', () => {
+    const result = runBoundary({
+      'src/client/initMatrix.ts':
+        "import { createMatrixJsCoreFromSession } from '@harrier/core-matrix-js';\nexport const init = createMatrixJsCoreFromSession;\n",
+      'src/app/pages/auth/login/loginUtil.ts':
+        "import { createAuthOperations } from '@harrier/core-matrix-js';\nexport const auth = createAuthOperations;\n",
+      'src/app/other.ts':
+        "import { createMatrixJsCoreFromSession } from '@harrier/core-matrix-js';\nexport const x = createMatrixJsCoreFromSession;\n",
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('src/app/other.ts');
+  });
+
+  it('rejects matrix-widget-api in public core package', () => {
+    const result = runBoundary({
+      'packages/core/src/widget.ts':
+        "import { WidgetApi } from 'matrix-widget-api';\nexport type W = WidgetApi;\n",
+      'packages/core-matrix-js/src/index.ts':
+        "export { createMatrixJsCoreFromSession } from './session';\nexport { createAuthOperations } from './auth';\nexport type { MatrixJsSession, MatrixJsCoreOptions } from './session';\n",
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('matrix-widget-api');
   });
 });

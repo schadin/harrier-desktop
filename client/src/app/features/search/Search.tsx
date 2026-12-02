@@ -28,7 +28,7 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue } from 'jotai';
 import { useCore } from '../../hooks/useCore';
-import { useAllJoinedRoomsSet } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
 import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
 import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';

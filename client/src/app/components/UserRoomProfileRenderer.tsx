@@ -4,7 +4,7 @@ import FocusTrap from 'focus-trap-react';
 import { useCloseUserRoomProfile, useUserRoomProfileState } from '../state/hooks/userRoomProfile';
 import { UserRoomProfile } from './user-profile';
 import { UserRoomProfileState } from '../state/userRoomProfile';
-import { useAllJoinedRoomsSet } from '../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../hooks/useGetCoreRoom';
 import { stopPropagation } from '../utils/keyboard';
 import { SpaceProvider } from '../hooks/useSpace';

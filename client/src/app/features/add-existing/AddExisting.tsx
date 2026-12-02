@@ -36,7 +36,7 @@ import { useRoomSortSource } from '../../hooks/useRoomSort';
 import { allRoomsAtom } from '../../state/room-list/roomList';
 import { mDirectAtom } from '../../state/mDirectList';
 import { roomToParentsAtom } from '../../state/room/roomToParents';
-import { useAllJoinedRoomsSet } from '../../hooks/useGetRoom';
+import { useAllJoinedRoomsSet } from '../../hooks/useAllJoinedRoomsSet';
 import { useGetCoreRoom } from '../../hooks/useGetCoreRoom';
 import { useCore } from '../../hooks/useCore';
 import { sendRoomState } from '../../hooks/useCoreRoomState';
