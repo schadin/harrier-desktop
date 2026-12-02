@@ -62,7 +62,7 @@ jobs:
         with:
           name: release-artifacts-macos
           path: |
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/Harrier*.app
+            target/universal-apple-darwin/release/bundle/macos/Harrier*.app
           if-no-files-found: warn
 
       - name: Upload Linux artifacts
@@ -71,14 +71,14 @@ jobs:
         with:
           name: release-artifacts-linux
           path: |
-            src-tauri/target/release/bundle/deb/Harrier_*.deb
-            src-tauri/target/release/bundle/rpm/Harrier-*.rpm
-            src-tauri/target/release/bundle/appimage/Harrier_*.AppImage
+            target/release/bundle/deb/Harrier_*.deb
+            target/release/bundle/rpm/Harrier-*.rpm
+            target/release/bundle/appimage/Harrier_*.AppImage
           if-no-files-found: warn
 
     - name: Create Windows zip archive
       if: matrix.platform == 'windows-latest'
-      run: Compress-Archive -Path "src-tauri\target\release\bundle\msi\Harrier_*_x64_*.msi", "src-tauri\target\release\bundle\nsis\Harrier_*_x64-setup.exe" -DestinationPath "src-tauri\target\release\bundle\Harrier_windows-x86_64.zip" -Force
+      run: Compress-Archive -Path "target\release\bundle\msi\Harrier_*_x64_*.msi", "target\release\bundle\nsis\Harrier_*_x64-setup.exe" -DestinationPath "target\release\bundle\Harrier_windows-x86_64.zip" -Force
       shell: pwsh
     - name: Upload Windows artifacts
       if: matrix.platform == 'windows-latest'
@@ -86,7 +86,7 @@ jobs:
       with:
         name: release-artifacts-windows
         path: |
-          src-tauri/target/release/bundle/msi/Harrier_*_x64_*.msi
-          src-tauri/target/release/bundle/nsis/Harrier_*_x64-setup.exe
-          src-tauri/target/release/bundle/Harrier_windows-x86_64.zip
+          target/release/bundle/msi/Harrier_*_x64_*.msi
+          target/release/bundle/nsis/Harrier_*_x64-setup.exe
+          target/release/bundle/Harrier_windows-x86_64.zip
         if-no-files-found: warn
