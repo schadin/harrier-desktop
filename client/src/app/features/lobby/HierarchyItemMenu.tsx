@@ -16,7 +16,6 @@ import {
   toRem,
 } from 'folds';
 import { HierarchyItem } from '../../hooks/useSpaceHierarchy';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { useCore } from '../../hooks/useCore';
 import { sendRoomState } from '../../hooks/useCoreRoomState';
 import { MSpaceChildContent, StateEvent } from '../../../types/matrix/room';
@@ -26,7 +25,7 @@ import { LeaveSpacePrompt } from '../../components/leave-space-prompt';
 import { LeaveRoomPrompt } from '../../components/leave-room-prompt';
 import { stopPropagation } from '../../utils/keyboard';
 import { useOpenRoomSettings } from '../../state/hooks/roomSettings';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useSpaceId } from '../../hooks/useSpace';
 import { useOpenSpaceSettings } from '../../state/hooks/spaceSettings';
 import { IPowerLevels } from '../../hooks/usePowerLevels';
 import { getRoomCreatorsForRoomId } from '../../hooks/useRoomCreators';
@@ -128,8 +127,8 @@ function InviteMenuItem({
   requestClose: () => void;
   disabled?: boolean;
 }) {
-  const mx = useMatrixClient();
-  const room = mx.getRoom(item.roomId);
+  const core = useCore();
+  const room = core.rooms.room(item.roomId).getSnapshot().value;
   const [invitePrompt, setInvitePrompt] = useState(false);
 
   const handleInvite = () => {
@@ -175,13 +174,13 @@ function SettingsMenuItem({
 }) {
   const openRoomSettings = useOpenRoomSettings();
   const openSpaceSettings = useOpenSpaceSettings();
-  const space = useSpaceOptionally();
+  const spaceId = useSpaceId();
 
   const handleSettings = () => {
     if ('space' in item) {
       openSpaceSettings(item.roomId, item.parentId);
     } else {
-      openRoomSettings(item.roomId, space?.roomId);
+      openRoomSettings(item.roomId, spaceId ?? undefined);
     }
     requestClose();
   };

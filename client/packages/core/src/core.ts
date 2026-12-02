@@ -208,6 +208,7 @@ export type RoomsModule = {
   kick(roomId: RoomId, userId: UserId, reason?: string): Promise<CoreResult<void>>;
   ban(roomId: RoomId, userId: UserId, reason?: string): Promise<CoreResult<void>>;
   unban(roomId: RoomId, userId: UserId): Promise<CoreResult<void>>;
+  setPowerLevel(roomId: RoomId, userId: UserId, powerLevel: number): Promise<CoreResult<void>>;
   reportEvent(
     roomId: RoomId,
     eventId: EventId,

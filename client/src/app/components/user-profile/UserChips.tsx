@@ -20,15 +20,16 @@ import {
   Scroll,
   Avatar,
 } from 'folds';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { getMxIdServer } from '../../utils/matrix';
 import { resolveMediaUrl, toMediaRef } from '../../utils/coreMedia';
 import { useCore } from '../../hooks/useCore';
+import { getSafeSessionUserId, useCoreSession } from '../../hooks/useCoreSession';
 import { useCloseUserRoomProfile } from '../../state/hooks/userRoomProfile';
 import { stopPropagation } from '../../utils/keyboard';
 import { copyToClipboard } from '../../utils/dom';
 import { getExploreServerPath } from '../../pages/pathUtils';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
+import { setIgnoredUsers } from '../../utils/coreRoomActions';
 import { factoryRoomIdByAtoZ } from '../../utils/sort';
 import {
   useMutualRooms,
@@ -50,8 +51,8 @@ import { CutoutCard } from '../cutout-card';
 import { SettingTile } from '../setting-tile';
 
 export function ServerChip({ server }: { server: string }) {
-  const mx = useMatrixClient();
-  const myServer = getMxIdServer(mx.getSafeUserId());
+  const session = useCoreSession();
+  const myServer = getMxIdServer(getSafeSessionUserId(session));
   const navigate = useNavigate();
   const closeProfile = useCloseUserRoomProfile();
   const [copied, setCopied] = useTimeoutToggle();
@@ -238,8 +239,8 @@ type MutualRoomsData = {
 };
 
 export function MutualRoomsChip({ userId }: { userId: string }) {
-  const mx = useMatrixClient();
   const core = useCore();
+  const session = useCoreSession();
   const sortSource = useRoomSortSource();
   const mutualRoomSupported = useMutualRoomsSupport();
   const mutualRoomUnstable = useUnstableMutualRoomsSupport();
@@ -289,7 +290,7 @@ export function MutualRoomsChip({ userId }: { userId: string }) {
   }, [mutualRoomsState, getRoom, directs, sortSource]);
 
   if (
-    userId === mx.getSafeUserId() ||
+    userId === getSafeSessionUserId(session) ||
     (!mutualRoomSupported && !mutualRoomUnstable) ||
     mutualRoomsState.status === AsyncStatus.Error
   ) {
@@ -452,7 +453,7 @@ export function IgnoredUserAlert() {
 }
 
 export function OptionsChip({ userId }: { userId: string }) {
-  const mx = useMatrixClient();
+  const core = useCore();
   const [cords, setCords] = useState<RectCords>();
 
   const open: MouseEventHandler<HTMLButtonElement> = (evt) => {
@@ -468,8 +469,8 @@ export function OptionsChip({ userId }: { userId: string }) {
     useCallback(async () => {
       const users = ignoredUsers.filter((u) => u !== userId);
       if (!ignored) users.push(userId);
-      await mx.setIgnoredUsers(users);
-    }, [mx, ignoredUsers, userId, ignored])
+      await setIgnoredUsers(core, users);
+    }, [core, ignoredUsers, userId, ignored])
   );
   const ignoring = ignoreState.status === AsyncStatus.Loading;
 

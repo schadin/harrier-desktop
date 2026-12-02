@@ -3735,6 +3735,14 @@ export function createMatrixJsCore(
           return { ok: false, error: normalizeMatrixError(error) };
         }
       },
+      async setPowerLevel(roomId, userId, powerLevel): Promise<CoreResult<void>> {
+        try {
+          await client.setPowerLevel(roomId, userId, powerLevel);
+          return { ok: true, value: undefined };
+        } catch (error) {
+          return { ok: false, error: normalizeMatrixError(error) };
+        }
+      },
       async reportEvent(roomId, eventId, score, reason): Promise<CoreResult<void>> {
         try {
           await client.reportEvent(roomId, eventId, score, reason);

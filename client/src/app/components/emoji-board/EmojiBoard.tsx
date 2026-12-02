@@ -20,7 +20,6 @@ import { useEmojiGroupLabels } from './useEmojiGroupLabels';
 import { useEmojiGroupIcons } from './useEmojiGroupIcons';
 import { preventScrollWithArrowKey, stopPropagation } from '../../utils/keyboard';
 import { useRelevantImagePacks } from '../../hooks/useImagePacks';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { useCore } from '../../hooks/useCore';
 import { useRecentEmoji } from '../../hooks/useRecentEmoji';
 import { isUserId } from '../../utils/matrix';
@@ -73,7 +72,7 @@ const useGroups = (
   tab: EmojiBoardTab,
   imagePacks: ImagePack[]
 ): [EmojiGroupItem[], StickerGroupItem[]] => {
-  const mx = useMatrixClient();
+  const core = useCore();
 
   const recentEmojis = useRecentEmoji(21);
   const labels = useEmojiGroupLabels();
@@ -90,7 +89,10 @@ const useGroups = (
 
     imagePacks.forEach((pack) => {
       let label = pack.meta.name;
-      if (!label) label = isUserId(pack.id) ? 'Personal Pack' : mx.getRoom(pack.id)?.name;
+      if (!label)
+        label = isUserId(pack.id)
+          ? 'Personal Pack'
+          : core.rooms.room(pack.id).getSnapshot().value?.name;
 
       g.push({
         id: pack.id,
@@ -110,7 +112,7 @@ const useGroups = (
     });
 
     return g;
-  }, [mx, recentEmojis, labels, imagePacks, tab]);
+  }, [core, recentEmojis, labels, imagePacks, tab]);
 
   const stickerGroupItems = useMemo(() => {
     const g: StickerGroupItem[] = [];
@@ -118,7 +120,10 @@ const useGroups = (
 
     imagePacks.forEach((pack) => {
       let label = pack.meta.name;
-      if (!label) label = isUserId(pack.id) ? 'Personal Pack' : mx.getRoom(pack.id)?.name;
+      if (!label)
+        label = isUserId(pack.id)
+          ? 'Personal Pack'
+          : core.rooms.room(pack.id).getSnapshot().value?.name;
 
       g.push({
         id: pack.id,
@@ -130,7 +135,7 @@ const useGroups = (
     });
 
     return g;
-  }, [mx, imagePacks, tab]);
+  }, [core, imagePacks, tab]);
 
   return [emojiGroupItems, stickerGroupItems];
 };
@@ -155,7 +160,6 @@ type EmojiSidebarProps = {
   onScrollToGroup: (groupId: string) => void;
 };
 function EmojiSidebar({ activeGroupAtom, packs, onScrollToGroup }: EmojiSidebarProps) {
-  const mx = useMatrixClient();
   const core = useCore();
   const useAuthentication = useMediaAuthentication();
 
@@ -185,7 +189,10 @@ function EmojiSidebar({ activeGroupAtom, packs, onScrollToGroup }: EmojiSidebarP
           <SidebarDivider />
           {packs.map((pack) => {
             let label = pack.meta.name;
-            if (!label) label = isUserId(pack.id) ? 'Personal Pack' : mx.getRoom(pack.id)?.name;
+            if (!label)
+              label = isUserId(pack.id)
+                ? 'Personal Pack'
+                : core.rooms.room(pack.id).getSnapshot().value?.name;
 
             const url =
               resolveMediaUrl(core, toMediaRef(pack.getAvatarUrl(usage) ?? ''), {
@@ -234,7 +241,6 @@ type StickerSidebarProps = {
   onScrollToGroup: (groupId: string) => void;
 };
 function StickerSidebar({ activeGroupAtom, packs, onScrollToGroup }: StickerSidebarProps) {
-  const mx = useMatrixClient();
   const core = useCore();
   const useAuthentication = useMediaAuthentication();
 
@@ -251,7 +257,10 @@ function StickerSidebar({ activeGroupAtom, packs, onScrollToGroup }: StickerSide
       <SidebarStack>
         {packs.map((pack) => {
           let label = pack.meta.name;
-          if (!label) label = isUserId(pack.id) ? 'Personal Pack' : mx.getRoom(pack.id)?.name;
+          if (!label)
+            label = isUserId(pack.id)
+              ? 'Personal Pack'
+              : core.rooms.room(pack.id).getSnapshot().value?.name;
 
           const url =
             resolveMediaUrl(core, toMediaRef(pack.getAvatarUrl(usage) ?? ''), {

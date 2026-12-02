@@ -23,8 +23,9 @@ import {
 import React, { MouseEventHandler, useCallback, useState } from 'react';
 import FocusTrap from 'focus-trap-react';
 import { isKeyHotkey } from 'is-hotkey';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
 import { useCore } from '../../hooks/useCore';
+import { getSafeSessionUserId, useCoreSession } from '../../hooks/useCoreSession';
+import { unwrapCoreResult } from '../../utils/coreRoomActions';
 import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
 import { PowerColorBadge, PowerIcon } from '../power';
 import { useGetMemberPowerLevel, usePowerLevels } from '../../hooks/usePowerLevels';
@@ -33,8 +34,8 @@ import { stopPropagation } from '../../utils/keyboard';
 import { StateEvent } from '../../../types/matrix/room';
 import { useOpenRoomSettings } from '../../state/hooks/roomSettings';
 import { RoomSettingsPage } from '../../state/roomSettings';
-import { useRoom } from '../../hooks/useRoom';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useRequiredCoreRoomFromContext } from '../../hooks/useRoom';
+import { useSpaceId } from '../../hooks/useSpace';
 import { CutoutCard } from '../cutout-card';
 import { useOpenSpaceSettings } from '../../state/hooks/spaceSettings';
 import { SpaceSettingsPage } from '../../state/spaceSettings';
@@ -146,10 +147,10 @@ function SharedPowerAlert({ power, onCancel, onChange }: SharedPowerAlertProps) 
 }
 
 export function PowerChip({ userId }: { userId: string }) {
-  const mx = useMatrixClient();
   const core = useCore();
-  const room = useRoom();
-  const space = useSpaceOptionally();
+  const session = useCoreSession();
+  const room = useRequiredCoreRoomFromContext();
+  const spaceId = useSpaceId();
   const useAuthentication = useMediaAuthentication();
   const openRoomSettings = useOpenRoomSettings();
   const openSpaceSettings = useOpenSpaceSettings();
@@ -164,7 +165,7 @@ export function PowerChip({ userId }: { userId: string }) {
   const powerLevelTags = usePowerLevelTags(room, powerLevels);
   const getMemberPowerTag = useGetMemberPowerTag(room, creators, powerLevels);
 
-  const myUserId = mx.getSafeUserId();
+  const myUserId = getSafeSessionUserId(session);
   const canChangePowers =
     permissions.stateEvent(StateEvent.RoomPowerLevels, myUserId) &&
     (myUserId === userId ? true : hasMorePower(myUserId, userId));
@@ -183,9 +184,9 @@ export function PowerChip({ userId }: { userId: string }) {
   const [powerState, changePower] = useAsyncCallback<undefined, Error, [number]>(
     useCallback(
       async (power: number) => {
-        await mx.setPowerLevel(room.roomId, userId, power);
+        await unwrapCoreResult(core.rooms.setPowerLevel(room.roomId, userId, power));
       },
-      [mx, userId, room]
+      [core, userId, room]
     )
   );
   const changing = powerState.status === AsyncStatus.Loading;
@@ -198,7 +199,7 @@ export function PowerChip({ userId }: { userId: string }) {
     if (!canChangePowers) return;
     if (power === getMemberPowerLevel(userId)) return;
 
-    if (userId === mx.getSafeUserId()) {
+    if (userId === myUserId) {
       setSelfDemote(power);
       return;
     }
@@ -295,16 +296,16 @@ export function PowerChip({ userId }: { userId: string }) {
                   size="300"
                   radii="300"
                   onClick={() => {
-                    if (room.isSpaceRoom()) {
+                    if (room.isSpace) {
                       openSpaceSettings(
                         room.roomId,
-                        space?.roomId,
+                        spaceId ?? undefined,
                         SpaceSettingsPage.PermissionsPage
                       );
                     } else {
                       openRoomSettings(
                         room.roomId,
-                        space?.roomId,
+                        spaceId ?? undefined,
                         RoomSettingsPage.PermissionsPage
                       );
                     }

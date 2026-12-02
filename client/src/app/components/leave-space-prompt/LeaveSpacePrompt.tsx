@@ -18,8 +18,9 @@ import {
 } from 'folds';
 
 import type { CoreError } from '@harrier/core';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCore } from '../../hooks/useCore';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
+import { unwrapCoreResult } from '../../utils/coreRoomActions';
 import { stopPropagation } from '../../utils/keyboard';
 
 type LeaveSpacePromptProps = {
@@ -28,12 +29,12 @@ type LeaveSpacePromptProps = {
   onCancel: () => void;
 };
 export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptProps) {
-  const mx = useMatrixClient();
+  const core = useCore();
 
   const [leaveState, leaveRoom] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      mx.leave(roomId);
-    }, [mx, roomId])
+      await unwrapCoreResult(core.rooms.leave(roomId));
+    }, [core, roomId])
   );
 
   const handleLeave = () => {

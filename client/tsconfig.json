@@ -11,7 +11,13 @@
     "resolveJsonModule": true,
     "outDir": "dist",
     "skipLibCheck": true,
-    "lib": ["ES2016", "DOM", "ES2022.Intl"]
+    "lib": ["ES2016", "DOM", "ES2022.Intl"],
+    "paths": {
+      "@harrier/core": ["./packages/core/src/index.ts"],
+      "@harrier/core-matrix-js": ["./packages/core-matrix-js/src/index.ts"],
+      "@harrier/core-matrix-js/*": ["./packages/core-matrix-js/src/*"],
+      "@harrier/core-contract-tests": ["./packages/core-contract-tests/src/index.ts"]
+    }
   },
   "exclude": ["node_modules", "dist"],
   "include": ["src", "packages/*/src"]

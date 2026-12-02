@@ -39,6 +39,18 @@ const commandCases = [
     run: (core: HarrierCore) => core.rooms.unban(roomId, userId),
   },
   {
+    name: 'leave',
+    sdkMethod: 'leave',
+    args: [roomId],
+    run: (core: HarrierCore) => core.rooms.leave(roomId),
+  },
+  {
+    name: 'setPowerLevel',
+    sdkMethod: 'setPowerLevel',
+    args: [roomId, userId, 50],
+    run: (core: HarrierCore) => core.rooms.setPowerLevel(roomId, userId, 50),
+  },
+  {
     name: 'reportEvent',
     sdkMethod: 'reportEvent',
     args: [roomId, eventId, -100, 'Abuse'],
@@ -65,6 +77,50 @@ describe('matrix-js moderation adapter', () => {
       expect(await command.run(core)).toEqual({ ok: true, value: undefined });
       expect(sdkSpy).toHaveBeenCalledTimes(1);
       expect(sdkSpy.mock.calls[0]).toEqual(command.args);
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('setPowerLevel normalizes errors', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const matrixError = Object.assign(new Error('Forbidden'), {
+      errcode: 'M_FORBIDDEN',
+      httpStatus: 403,
+      data: { errcode: 'M_FORBIDDEN', error: 'Forbidden' },
+    });
+    vi.spyOn(driver.client, 'setPowerLevel').mockRejectedValue(matrixError);
+    try {
+      const result = await core.rooms.setPowerLevel(roomId, userId, 50);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe('forbidden');
+        expect(result.error.httpStatus).toBe(403);
+        expect(result.error.errcode).toBe('M_FORBIDDEN');
+      }
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
+  it('setPowerLevel does not optimistically mutate power level snapshot', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    const before = core.rooms.powerLevels(roomId).getSnapshot();
+    let resolveCall: (() => void) | undefined;
+    vi.spyOn(driver.client, 'setPowerLevel').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCall = () => resolve({} as never);
+        }) as never
+    );
+    try {
+      const pending = core.rooms.setPowerLevel(roomId, userId, 50);
+      expect(core.rooms.powerLevels(roomId).getSnapshot()).toBe(before);
+      resolveCall?.();
+      await pending;
+      expect(core.rooms.powerLevels(roomId).getSnapshot()).toBe(before);
     } finally {
       await core.auth.stop();
     }

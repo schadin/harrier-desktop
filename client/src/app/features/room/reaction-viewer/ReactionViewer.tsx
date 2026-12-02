@@ -22,7 +22,7 @@ import { Reaction } from '../../../components/message';
 import { getHexcodeForEmoji, getShortcodeFor } from '../../../plugins/emoji';
 import { UserAvatar } from '../../../components/user-avatar';
 import { useOpenUserRoomProfile } from '../../../state/hooks/userRoomProfile';
-import { useSpaceOptionally } from '../../../hooks/useSpace';
+import { useSpaceId } from '../../../hooks/useSpace';
 import { getMouseEventCords } from '../../../utils/dom';
 import { toMediaRef, useMediaSource } from '../../../utils/coreMedia';
 
@@ -56,7 +56,7 @@ export type ReactionViewerProps = {
 export const ReactionViewer = as<'div', ReactionViewerProps>(
   ({ className, roomId, initialKey, reactions, requestClose, ...props }, ref) => {
     const members = useRoomMembers(roomId);
-    const space = useSpaceOptionally();
+    const spaceId = useSpaceId();
     const openProfile = useOpenUserRoomProfile();
 
     const [selectedKey, setSelectedKey] = useState<string>(() => {
@@ -126,7 +126,7 @@ export const ReactionViewer = as<'div', ReactionViewerProps>(
                       onClick={(event: React.MouseEvent<HTMLElement>) => {
                         openProfile(
                           roomId,
-                          space?.roomId,
+                          spaceId ?? undefined,
                           senderId,
                           getMouseEventCords(event.nativeEvent),
                           'Bottom'

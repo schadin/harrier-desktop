@@ -20,7 +20,7 @@ import { getMxIdLocalPart } from '../../utils/matrix';
 import * as css from './EventReaders.css';
 import { UserAvatar } from '../user-avatar';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useSpaceId } from '../../hooks/useSpace';
 import { getMouseEventCords } from '../../utils/dom';
 import { toMediaRef, useMediaSource } from '../../utils/coreMedia';
 
@@ -59,7 +59,7 @@ export const EventReaders = as<'div', EventReadersProps>(
       [members]
     );
     const openProfile = useOpenUserRoomProfile();
-    const space = useSpaceOptionally();
+    const spaceId = useSpaceId();
 
     const getName = (userId: string) => {
       const rawDisplayName = memberById.get(userId)?.rawDisplayName;
@@ -98,7 +98,7 @@ export const EventReaders = as<'div', EventReadersProps>(
                     onClick={(event: React.MouseEvent<HTMLElement>) => {
                       openProfile(
                         roomId,
-                        space?.roomId,
+                        spaceId ?? undefined,
                         readerId,
                         getMouseEventCords(event.nativeEvent),
                         'Bottom'

@@ -1,8 +1,12 @@
 import { atom, useAtom, useAtomValue } from 'jotai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { HarrierCore, PublicRoomView, PublicRoomsResult } from '@harrier/core';
+import {
+  CoreError,
+  type HarrierCore,
+  type PublicRoomView,
+  type PublicRoomsResult,
+} from '@harrier/core';
 import { QueryFunction, useInfiniteQuery } from '@tanstack/react-query';
-import type { MatrixErrorLike } from '../../types/matrix/legacyStructural';
 import { useCore } from './useCore';
 import type { GetCoreRoomCallback } from './useGetCoreRoom';
 import { roomToParentsAtom } from '../state/room/roomToParents';
@@ -11,7 +15,6 @@ import { getAllParents } from '../utils/room';
 import { isRoomId } from '../utils/matrix';
 import { SortFunc, byOrderKey, byTsOldToNew } from '../utils/sort';
 import { useStateEventCallback } from './useStateEventCallback';
-import { ErrorCode } from '../cs-errorcode';
 
 export type HierarchyItemSpace = {
   roomId: string;
@@ -307,11 +310,8 @@ export const useFetchSpaceHierarchyLevel = (
     },
     retry: 5,
     retryDelay: (failureCount, error) => {
-      if ((error as MatrixErrorLike).errcode === ErrorCode.M_LIMIT_EXCEEDED) {
-        const { retry_after_ms: delay } = (error as MatrixErrorLike).data;
-        if (typeof delay === 'number') {
-          return delay;
-        }
+      if (error instanceof CoreError && error.code === 'rate-limited') {
+        return error.retryAfterMs ?? 500 * failureCount;
       }
 
       return 500 * failureCount;

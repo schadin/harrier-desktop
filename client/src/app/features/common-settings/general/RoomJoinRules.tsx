@@ -12,13 +12,13 @@ import {
 import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../../room-settings/styles.css';
 import { SettingTile } from '../../../components/setting-tile';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
 import { useCore } from '../../../hooks/useCore';
+import { getSafeSessionUserId, useCoreSession } from '../../../hooks/useCoreSession';
 import { sendRoomState, useCoreRoomStateList } from '../../../hooks/useCoreRoomState';
 import { useRequiredCoreRoomFromContext } from '../../../hooks/useRoom';
 import { StateEvent } from '../../../../types/matrix/room';
 import { useStateEvent } from '../../../hooks/useStateEvent';
-import { useSpaceOptionally } from '../../../hooks/useSpace';
+import { useSpaceId } from '../../../hooks/useSpace';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import {
   useRecursiveChildSpaceScopeFactory,
@@ -51,8 +51,8 @@ type RoomJoinRulesProps = {
   permissions: RoomPermissionsAPI;
 };
 export function RoomJoinRules({ permissions }: RoomJoinRulesProps) {
-  const mx = useMatrixClient();
   const core = useCore();
+  const session = useCoreSession();
   const room = useRequiredCoreRoomFromContext();
   const roomVersion = room.roomVersion ?? '1';
   const allowKnockRestricted = knockRestrictedSupported(roomVersion);
@@ -60,11 +60,14 @@ export function RoomJoinRules({ permissions }: RoomJoinRulesProps) {
   const allowKnock = knockSupported(roomVersion);
 
   const roomIdToParents = useAtomValue(roomToParentsAtom);
-  const space = useSpaceOptionally();
+  const spaceId = useSpaceId();
   const subspacesScope = useRecursiveChildSpaceScopeFactory(roomIdToParents);
-  const subspaces = useSpaceChildren(allRoomsAtom, space?.roomId ?? '', subspacesScope);
+  const subspaces = useSpaceChildren(allRoomsAtom, spaceId ?? '', subspacesScope);
 
-  const canEdit = permissions.stateEvent(StateEvent.RoomHistoryVisibility, mx.getSafeUserId());
+  const canEdit = permissions.stateEvent(
+    StateEvent.RoomHistoryVisibility,
+    getSafeSessionUserId(session)
+  );
 
   const parentEvents = useCoreRoomStateList(room, StateEvent.SpaceParent);
   const joinRuleEvent = useStateEvent(room, StateEvent.RoomJoinRules);
@@ -76,16 +79,16 @@ export function RoomJoinRules({ permissions }: RoomJoinRulesProps) {
     if (allowKnock) {
       r.push(JoinRule.Knock);
     }
-    if (allowRestricted && space) {
+    if (allowRestricted && spaceId) {
       r.push(JoinRule.Restricted);
     }
-    if (allowKnockRestricted && space) {
+    if (allowKnockRestricted && spaceId) {
       r.push('knock_restricted');
     }
     r.push(JoinRule.Public);
 
     return r;
-  }, [allowKnockRestricted, allowRestricted, allowKnock, space]);
+  }, [allowKnockRestricted, allowRestricted, allowKnock, spaceId]);
 
   const icons = useJoinRuleIcons(room.roomType);
   const labels = useRoomJoinRuleLabel();
@@ -101,12 +104,12 @@ export function RoomJoinRules({ permissions }: RoomJoinRulesProps) {
             .map((event) => event.stateKey)
             .filter((parentId) => roomParents?.has(parentId));
 
-          if (parents.length === 0 && space && roomParents) {
+          if (parents.length === 0 && spaceId && roomParents) {
             // if no m.space.parent found
             // find parent in current space
             const selectedParents = subspaces.filter((rId) => roomParents.has(rId));
-            if (roomParents.has(space.roomId)) {
-              selectedParents.push(space.roomId);
+            if (roomParents.has(spaceId)) {
+              selectedParents.push(spaceId);
             }
             selectedParents.forEach((pId) => parents.push(pId));
           }
@@ -125,7 +128,7 @@ export function RoomJoinRules({ permissions }: RoomJoinRulesProps) {
         if (allow.length > 0) c.allow = allow;
         await sendRoomState(core, room.roomId, StateEvent.RoomJoinRules, c);
       },
-      [core, room, space, subspaces, roomIdToParents, parentEvents]
+      [core, room, spaceId, subspaces, roomIdToParents, parentEvents]
     )
   );
 
