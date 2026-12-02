@@ -41,7 +41,7 @@ import {
 } from '../../hooks/useRoom';
 import { useSetting } from '../../state/hooks/settings';
 import { settingsAtom } from '../../state/settings';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useCoreSpace } from '../../hooks/useSpace';
 import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../../pages/pathUtils';
 import { isRoomAlias } from '../../utils/matrix';
 import { useCustomStatus } from '../../hooks/useCustomStatus';
@@ -124,7 +124,7 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ roomId, requestClo
   };
 
   const openSettings = useOpenRoomSettings();
-  const parentSpace = useSpaceOptionally();
+  const parentSpace = useCoreSpace();
   const handleOpenSettings = () => {
     openSettings(roomId, parentSpace?.roomId);
     requestClose();
@@ -408,7 +408,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
   const room = useCoreRoomFromContext();
   const session = useCoreSession();
   const core = useCore();
-  const space = useSpaceOptionally();
+  const space = useCoreSpace();
   const spaceId = space?.roomId;
   const spaceRoom = useCoreRoom(spaceId ?? '');
   const spaceTombstone = useCoreRoomState<{ replacement_room?: string }>(

@@ -2,51 +2,8 @@ import { IconName, IconSrc } from 'folds';
 
 import type { HarrierCore, MemberView, RoomView, TimelineItem } from '@harrier/core';
 import { toMediaRef } from './coreMedia';
-import {
-  EventTimelineDirection,
-  IMentions,
-  JoinRule,
-  MatrixEventLike,
-  RoomLike,
-} from '../../types/matrix/legacyStructural';
 import { MsgType } from '../../types/matrix/protocol';
-import { RoomToParents, RoomType, StateEvent } from '../../types/matrix/room';
-
-type EventFromRoomState<S> = S extends {
-  getStateEvents(eventType: string, stateKey: string): infer E;
-}
-  ? NonNullable<E> extends MatrixEventLike
-    ? NonNullable<E>
-    : never
-  : never;
-
-type RoomEvent<R extends RoomLike> = EventFromRoomState<
-  NonNullable<ReturnType<ReturnType<R['getLiveTimeline']>['getState']>>
->;
-
-export const getStateEvent = <R extends RoomLike>(
-  room: R,
-  eventType: StateEvent,
-  stateKey = ''
-): RoomEvent<R> | undefined =>
-  (room
-    .getLiveTimeline()
-    .getState(EventTimelineDirection.FORWARDS)
-    ?.getStateEvents(eventType, stateKey) ?? undefined) as RoomEvent<R> | undefined;
-
-export const getStateEvents = <R extends RoomLike>(
-  room: R,
-  eventType: StateEvent
-): RoomEvent<R>[] =>
-  (room.getLiveTimeline().getState(EventTimelineDirection.FORWARDS)?.getStateEvents(eventType) ??
-    []) as RoomEvent<R>[];
-
-export function isValidChild(mEvent: MatrixEventLike): boolean {
-  return (
-    mEvent.getType() === StateEvent.SpaceChild &&
-    Array.isArray(mEvent.getContent<{ via: string[] }>().via)
-  );
-}
+import { RoomToParents, RoomType } from '../../types/matrix/room';
 
 export const getAllParents = (roomToParents: RoomToParents, roomId: string): Set<string> => {
   const allParents = new Set<string>();
@@ -95,35 +52,23 @@ export const getRoomIconSrc = (
   joinRule?: string
 ): IconSrc => {
   if (roomType === RoomType.Space) {
-    if (joinRule === JoinRule.Public) return icons.SpaceGlobe;
-    if (
-      joinRule === JoinRule.Invite ||
-      joinRule === JoinRule.Knock ||
-      joinRule === JoinRule.Private
-    ) {
+    if (joinRule === 'public') return icons.SpaceGlobe;
+    if (joinRule === 'invite' || joinRule === 'knock' || joinRule === 'private') {
       return icons.SpaceLock;
     }
     return icons.Space;
   }
 
   if (roomType === RoomType.Call) {
-    if (joinRule === JoinRule.Public) return icons.VolumeHighGlobe;
-    if (
-      joinRule === JoinRule.Invite ||
-      joinRule === JoinRule.Knock ||
-      joinRule === JoinRule.Private
-    ) {
+    if (joinRule === 'public') return icons.VolumeHighGlobe;
+    if (joinRule === 'invite' || joinRule === 'knock' || joinRule === 'private') {
       return icons.VolumeHighLock;
     }
     return icons.VolumeHigh;
   }
 
-  if (joinRule === JoinRule.Public) return icons.HashGlobe;
-  if (
-    joinRule === JoinRule.Invite ||
-    joinRule === JoinRule.Knock ||
-    joinRule === JoinRule.Private
-  ) {
+  if (joinRule === 'public') return icons.HashGlobe;
+  if (joinRule === 'invite' || joinRule === 'knock' || joinRule === 'private') {
     return icons.HashLock;
   }
   return icons.Hash;
@@ -198,10 +143,6 @@ export const parseReplyFormattedBody = (
   return `<mx-reply><blockquote>${replyToLink}${userLink}<br />${formattedBody}</blockquote></mx-reply>`;
 };
 
-export const getMemberAvatarMxc = (room: RoomLike, userId: string): string | undefined => {
-  const member = room.getMember(userId);
-  return member?.getMxcAvatarUrl();
-};
 export const getMemberDisplayNameFromMembers = (
   members: readonly MemberView[],
   userId: string
@@ -223,12 +164,6 @@ export const isMembershipContentChanged = (
 ): boolean =>
   content.membership !== prevContent.membership || content.reason !== prevContent.reason;
 
-export const isMembershipChanged = (mEvent: MatrixEventLike): boolean =>
-  isMembershipContentChanged(
-    mEvent.getContent() as { membership?: unknown; reason?: unknown },
-    mEvent.getPrevContent() as { membership?: unknown; reason?: unknown }
-  );
-
 export const getReactionContent = (eventId: string, key: string, shortcode?: string) => ({
   'm.relates_to': {
     event_id: eventId,
@@ -249,8 +184,8 @@ export const canEditItem = (
     item.content.msgtype === MsgType.Emote ||
     item.content.msgtype === MsgType.Notice);
 
-export const getMentionContent = (userIds: string[], room: boolean): IMentions => {
-  const mMentions: IMentions = {};
+export const getMentionContent = (userIds: string[], room: boolean) => {
+  const mMentions: { user_ids?: string[]; room?: boolean } = {};
   if (userIds.length > 0) {
     mMentions.user_ids = userIds;
   }

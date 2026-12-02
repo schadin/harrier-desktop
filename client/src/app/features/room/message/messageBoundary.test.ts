@@ -38,7 +38,7 @@ describe('message/timeline boundary', () => {
   });
 
   it('canEditItem takes item + current user id, not raw client/event', () => {
-    expect(source).toContain('canEditItem(timelineItem, mx.getUserId())');
+    expect(source).toContain('canEditItem(timelineItem, myUserId)');
     expect(source).not.toMatch(/canEditItem\(\s*mx\s*,/);
   });
 

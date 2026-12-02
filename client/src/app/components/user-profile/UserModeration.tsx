@@ -1,7 +1,7 @@
 import { Box, Button, color, config, Icon, Icons, Spinner, Text, Input } from 'folds';
 import React, { useCallback, useRef } from 'react';
 import type { CoreError } from '@harrier/core';
-import { useRoom } from '../../hooks/useRoom';
+import { useRoomId } from '../../hooks/useRoom';
 import { CutoutCard } from '../cutout-card';
 import { SettingTile } from '../setting-tile';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
@@ -67,7 +67,7 @@ type UserBanAlertProps = {
 };
 export function UserBanAlert({ userId, reason, canUnban, bannedBy, ts }: UserBanAlertProps) {
   const core = useCore();
-  const room = useRoom();
+  const roomId = useRoomId();
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
 
@@ -76,8 +76,8 @@ export function UserBanAlert({ userId, reason, canUnban, bannedBy, ts }: UserBan
 
   const [unbanState, unban] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await unwrapCoreResult(core.rooms.unban(room.roomId, userId));
-    }, [core, room, userId])
+      await unwrapCoreResult(core.rooms.unban(roomId, userId));
+    }, [core, roomId, userId])
   );
   const banning = unbanState.status === AsyncStatus.Loading;
   const error = unbanState.status === AsyncStatus.Error;
@@ -142,7 +142,7 @@ type UserInviteAlertProps = {
 };
 export function UserInviteAlert({ userId, reason, canKick, invitedBy, ts }: UserInviteAlertProps) {
   const core = useCore();
-  const room = useRoom();
+  const roomId = useRoomId();
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
 
@@ -151,8 +151,8 @@ export function UserInviteAlert({ userId, reason, canKick, invitedBy, ts }: User
 
   const [kickState, kick] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await unwrapCoreResult(core.rooms.kick(room.roomId, userId));
-    }, [core, room, userId])
+      await unwrapCoreResult(core.rooms.kick(roomId, userId));
+    }, [core, roomId, userId])
   );
   const kicking = kickState.status === AsyncStatus.Loading;
   const error = kickState.status === AsyncStatus.Error;
@@ -218,7 +218,7 @@ type UserModerationProps = {
 };
 export function UserModeration({ userId, canKick, canBan, canInvite }: UserModerationProps) {
   const core = useCore();
-  const room = useRoom();
+  const roomId = useRoomId();
   const reasonInputRef = useRef<HTMLInputElement>(null);
 
   const getReason = useCallback((): string | undefined => {
@@ -231,20 +231,20 @@ export function UserModeration({ userId, canKick, canBan, canInvite }: UserModer
 
   const [kickState, kick] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await unwrapCoreResult(core.rooms.kick(room.roomId, userId, getReason()));
-    }, [core, room, userId, getReason])
+      await unwrapCoreResult(core.rooms.kick(roomId, userId, getReason()));
+    }, [core, roomId, userId, getReason])
   );
 
   const [banState, ban] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await unwrapCoreResult(core.rooms.ban(room.roomId, userId, getReason()));
-    }, [core, room, userId, getReason])
+      await unwrapCoreResult(core.rooms.ban(roomId, userId, getReason()));
+    }, [core, roomId, userId, getReason])
   );
 
   const [inviteState, invite] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await unwrapCoreResult(core.rooms.invite(room.roomId, userId, getReason()));
-    }, [core, room, userId, getReason])
+      await unwrapCoreResult(core.rooms.invite(roomId, userId, getReason()));
+    }, [core, roomId, userId, getReason])
   );
 
   const disabled =

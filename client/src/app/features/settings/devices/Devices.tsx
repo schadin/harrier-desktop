@@ -5,8 +5,8 @@ import { SequenceCard } from '../../../components/sequence-card';
 import { SequenceCardStyle } from '../styles.css';
 import { SettingTile } from '../../../components/setting-tile';
 import { useDeviceIds, useDeviceList, useSplitCurrentDevice } from '../../../hooks/useDeviceList';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
 import { useCore } from '../../../hooks/useCore';
+import { getSafeSessionUserId, useCoreSession } from '../../../hooks/useCoreSession';
 import { LocalBackup } from './LocalBackup';
 import { DeviceLogoutBtn, DeviceTile, DeviceTilePlaceholder } from './DeviceTile';
 import { OtherDevices } from './OtherDevices';
@@ -41,19 +41,17 @@ type DevicesProps = {
   requestClose: () => void;
 };
 export function Devices({ requestClose }: DevicesProps) {
-  const mx = useMatrixClient();
   const core = useCore();
+  const session = useCoreSession();
+  const userId = getSafeSessionUserId(session);
   const crossSigningActive = useCrossSigningActive();
   const [devices, refreshDeviceList] = useDeviceList();
 
   const [currentDevice, otherDevices] = useSplitCurrentDevice(devices);
-  const verificationStatus = useDeviceVerificationStatus(
-    mx.getSafeUserId(),
-    currentDevice?.deviceId
-  );
+  const verificationStatus = useDeviceVerificationStatus(userId, currentDevice?.deviceId);
 
   const otherDevicesId = useDeviceIds(otherDevices);
-  const unverifiedDeviceCount = useUnverifiedDeviceCount(mx.getSafeUserId(), otherDevicesId);
+  const unverifiedDeviceCount = useUnverifiedDeviceCount(userId, otherDevicesId);
 
   const defaultSecretStorageKeyId = useSecretStorageDefaultKeyId();
   const defaultSecretStorageKeyContent = useSecretStorageKeyContent(

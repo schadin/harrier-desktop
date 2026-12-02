@@ -36,7 +36,7 @@ import { Opts as LinkifyOpts } from 'linkifyjs';
 import { useTranslation } from 'react-i18next';
 import { MsgType } from '../../../types/matrix/protocol';
 import { getMxIdLocalPart } from '../../utils/matrix';
-import { useMatrixClient } from '../../hooks/useMatrixClient';
+import { useCoreSession } from '../../hooks/useCoreSession';
 import { useDsTaskBotSettings } from '../../state/dsTaskBot';
 import { parseBotMessage } from '../ds-task-bot/parser';
 import {
@@ -117,7 +117,7 @@ import { useIgnoredUsers } from '../../hooks/useIgnoredUsers';
 import { useImagePackRooms } from '../../hooks/useImagePackRooms';
 import { useIsDirectRoom } from '../../hooks/useRoom';
 import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
-import { useSpaceOptionally } from '../../hooks/useSpace';
+import { useCoreSpace } from '../../hooks/useSpace';
 import { useRoomCreators } from '../../hooks/useRoomCreators';
 import { useRoomPermissions } from '../../hooks/useRoomPermissions';
 import { useAccessiblePowerTagColors, useGetMemberPowerTag } from '../../hooks/useMemberPowerTag';
@@ -183,7 +183,8 @@ const isEditableItem = (item: TimelineItem, myUserId: string | null | undefined)
     item.content.msgtype === MsgType.Notice);
 
 export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTimelineProps) {
-  const mx = useMatrixClient();
+  const session = useCoreSession();
+  const myUserId = session?.userId ?? null;
   const dsTaskBotSettings = useDsTaskBotSettings();
   const openSettingsPage = useOpenSettingsPage();
   const useAuthentication = useMediaAuthentication();
@@ -241,10 +242,10 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
 
   const permissions = useRoomPermissions(creators, powerLevels);
 
-  const canRedact = permissions.action('redact', mx.getSafeUserId());
-  const canDeleteOwn = permissions.event(MessageEvent.RoomRedaction, mx.getSafeUserId());
-  const canSendReaction = permissions.event(MessageEvent.Reaction, mx.getSafeUserId());
-  const canPinEvent = permissions.stateEvent(StateEvent.RoomPinnedEvents, mx.getSafeUserId());
+  const canRedact = permissions.action('redact', myUserId ?? '');
+  const canDeleteOwn = permissions.event(MessageEvent.RoomRedaction, myUserId ?? '');
+  const canSendReaction = permissions.event(MessageEvent.Reaction, myUserId ?? '');
+  const canPinEvent = permissions.stateEvent(StateEvent.RoomPinnedEvents, myUserId ?? '');
   const [editId, setEditId] = useState<string>();
 
   const roomToParents = useAtomValue(roomToParentsAtom);
@@ -253,7 +254,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
   const mentionClickHandler = useMentionClickHandler(roomId);
   const spoilerClickHandler = useSpoilerClickHandler();
   const openUserRoomProfile = useOpenUserRoomProfile();
-  const space = useSpaceOptionally();
+  const space = useCoreSpace();
 
   const imagePackRooms = useImagePackRooms(roomId, roomToParents);
 
@@ -450,7 +451,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
       }
     };
     if (atBottomRef.current) {
-      if (document.hasFocus() && (!unreadInfo || last.sender === mx.getUserId())) {
+      if (document.hasFocus() && (!unreadInfo || last.sender === myUserId)) {
         requestAnimationFrame(() => markAsRead(core, last.roomId, hideActivity));
       }
       if (!document.hasFocus() && !unreadInfo) {
@@ -461,7 +462,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
     } else if (!unreadInfo) {
       refreshUnreadInfo();
     }
-  }, [core, items, liveTimelineLinked, mx, hideActivity, unreadInfo, timelineView.readUpTo]);
+  }, [core, items, liveTimelineLinked, myUserId, hideActivity, unreadInfo, timelineView.readUpTo]);
 
   const handleOpenEvent = useCallback(
     async (
@@ -592,14 +593,14 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
         ) {
           const editableItem = [...items]
             .reverse()
-            .find((timelineItem) => isEditableItem(timelineItem, mx.getUserId()));
+            .find((timelineItem) => isEditableItem(timelineItem, myUserId));
           const editableEvtId = editableItem?.eventId;
           if (!editableEvtId) return;
           setEditId(editableEvtId);
           evt.preventDefault();
         }
       },
-      [items, mx, editor]
+      [items, myUserId, editor]
     )
   );
 
@@ -741,16 +742,12 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
       const name =
         getMemberDisplayNameFromMembers(roomMembers, userId) ?? getMxIdLocalPart(userId) ?? userId;
       editor.insertNode(
-        createMentionElement(
-          userId,
-          name.startsWith('@') ? name : `@${name}`,
-          userId === mx.getUserId()
-        )
+        createMentionElement(userId, name.startsWith('@') ? name : `@${name}`, userId === myUserId)
       );
       ReactEditor.focus(editor);
       moveCursor(editor);
     },
-    [mx, roomMembers, editor]
+    [myUserId, roomMembers, editor]
   );
 
   const handleReplyClick: MouseEventHandler<HTMLButtonElement> = useCallback(
@@ -796,11 +793,11 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
         key,
         shortcode,
         target?.reactions,
-        mx.getUserId(),
+        myUserId,
         notifySendError
       );
     },
-    [core, mx, roomId, items]
+    [core, myUserId, roomId, items]
   );
   const handleEdit = useCallback(
     (editEvtId?: string) => {
@@ -880,7 +877,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           highlight={highlighted}
           edit={editId === timelineItem.eventId}
           edited={timelineItem.kind === 'message' && timelineItem.edited === true}
-          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === mx.getUserId())}
+          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === myUserId)}
           canSendReaction={canSendReaction}
           canPinEvent={canPinEvent}
           imagePackRooms={imagePackRooms}
@@ -944,13 +941,13 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
               />
             );
 
-            if (parsedBotContent && mx.getUserId()) {
+            if (parsedBotContent && myUserId) {
               const botCards = (
                 <DsTaskBotCards
                   parsed={parsedBotContent}
                   core={core}
                   roomId={roomId}
-                  myUserId={mx.getUserId() ?? ''}
+                  myUserId={myUserId ?? ''}
                   botMxid={dsBotMxid}
                   dm={direct}
                   eventId={timelineItem.eventId}
@@ -999,7 +996,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           highlight={highlighted}
           edit={editId === timelineItem.eventId}
           edited={timelineItem.kind === 'message' && timelineItem.edited === true}
-          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === mx.getUserId())}
+          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === myUserId)}
           canSendReaction={canSendReaction}
           canPinEvent={canPinEvent}
           imagePackRooms={imagePackRooms}
@@ -1122,7 +1119,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           messageLayout={messageLayout}
           collapse={collapse}
           highlight={highlighted}
-          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === mx.getUserId())}
+          canDelete={canRedact || (canDeleteOwn && timelineItem.sender === myUserId)}
           canSendReaction={canSendReaction}
           canPinEvent={canPinEvent}
           imagePackRooms={imagePackRooms}
@@ -1204,7 +1201,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
           readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
@@ -1248,7 +1245,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
           readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
@@ -1293,7 +1290,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
           readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
@@ -1338,7 +1335,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
           readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
@@ -1391,7 +1388,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
           timelineItem={timelineItem}
           highlight={highlighted}
           messageSpacing={messageSpacing}
-          canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+          canDelete={canRedact || timelineItem.sender === myUserId}
           hideReadReceipts={hideActivity}
           readReceiptUsers={getReadReceiptUsers(timelineItem)}
           showDeveloperTools={showDeveloperTools}
@@ -1439,7 +1436,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
         timelineItem={timelineItem}
         highlight={highlighted}
         messageSpacing={messageSpacing}
-        canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+        canDelete={canRedact || timelineItem.sender === myUserId}
         hideReadReceipts={hideActivity}
         readReceiptUsers={getReadReceiptUsers(timelineItem)}
         showDeveloperTools={showDeveloperTools}
@@ -1492,7 +1489,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
         timelineItem={timelineItem}
         highlight={highlighted}
         messageSpacing={messageSpacing}
-        canDelete={canRedact || timelineItem.sender === mx.getUserId()}
+        canDelete={canRedact || timelineItem.sender === myUserId}
         hideReadReceipts={hideActivity}
         readReceiptUsers={getReadReceiptUsers(timelineItem)}
         showDeveloperTools={showDeveloperTools}
@@ -1558,7 +1555,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
     const collapsed =
       isPrevRendered &&
       !dayDivider &&
-      (!newDivider || eventSender === mx.getUserId()) &&
+      (!newDivider || eventSender === myUserId) &&
       prevItem !== undefined &&
       prevItem.sender === eventSender &&
       itemTimelineType(prevItem) === itemTimelineType(timelineItem) &&
@@ -1604,7 +1601,7 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
     isPrevRendered = !!eventJSX;
 
     const newDividerJSX =
-      newDivider && eventJSX && eventSender !== mx.getUserId() ? (
+      newDivider && eventJSX && eventSender !== myUserId ? (
         <MessageBase space={messageSpacing}>
           <TimelineDivider style={{ color: color.Success.Main }} variant="Inherit">
             <Badge as="span" size="500" variant="Success" fill="Solid" radii="300">

@@ -120,7 +120,6 @@ import { useTheme } from '../../hooks/useTheme';
 import { useRoomCreatorsTag } from '../../hooks/useRoomCreatorsTag';
 import { usePowerLevelTags } from '../../hooks/usePowerLevelTags';
 import { useComposingCheck } from '../../hooks/useComposingCheck';
-import { EventType, RelationType } from '../../../types/matrix/legacyStructural';
 import { MsgType, type IContent } from '../../../types/matrix/protocol';
 
 interface RoomInputProps {
@@ -382,9 +381,9 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
             event_id: replyDraft.eventId,
           },
         };
-        if (replyDraft.relation?.rel_type === RelationType.Thread) {
+        if (replyDraft.relation?.rel_type === 'm.thread') {
           content['m.relates_to'].event_id = replyDraft.relation.event_id;
-          content['m.relates_to'].rel_type = RelationType.Thread;
+          content['m.relates_to'].rel_type = 'm.thread';
           content['m.relates_to'].is_falling_back = false;
         }
       }
@@ -482,7 +481,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
         await getImageUrlBlob(stickerUrl)
       );
 
-      sendEventSafely(core, roomId, EventType.Sticker, {
+      sendEventSafely(core, roomId, 'm.sticker', {
         body: label,
         url: mxc,
         info,
@@ -611,7 +610,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
                     <Icon src={Icons.Cross} size="50" />
                   </IconButton>
                   <Box direction="Row" gap="200" alignItems="Center">
-                    {replyDraft.relation?.rel_type === RelationType.Thread && <ThreadIndicator />}
+                    {replyDraft.relation?.rel_type === 'm.thread' && <ThreadIndicator />}
                     <ReplyLayout
                       userColor={replyUsernameColor}
                       username={

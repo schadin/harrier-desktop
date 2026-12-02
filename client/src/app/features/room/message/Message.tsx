@@ -54,8 +54,8 @@ import { formatTimelineSource } from '../../../utils/timelineSource';
 import { useTimelineSource } from './useTimelineSource';
 import { timeDayMonthYear, timeHourMinute } from '../../../utils/time';
 import { MessageLayout, MessageSpacing } from '../../../state/settings';
-import { useMatrixClient } from '../../../hooks/useMatrixClient';
 import { useCore } from '../../../hooks/useCore';
+import { useCoreSession } from '../../../hooks/useCoreSession';
 import { sendRoomState } from '../../../hooks/useCoreRoomState';
 import { useRecentEmoji } from '../../../hooks/useRecentEmoji';
 import * as css from './styles.css';
@@ -764,7 +764,8 @@ export const Message = as<'div', MessageProps>(
     },
     ref
   ) => {
-    const mx = useMatrixClient();
+    const session = useCoreSession();
+    const myUserId = session?.userId ?? null;
     const core = useCore();
     const useAuthentication = useMediaAuthentication();
     const senderId = timelineItem.sender;
@@ -956,7 +957,7 @@ export const Message = as<'div', MessageProps>(
     const isThreadedMessage =
       timelineItem.kind === 'message' && timelineItem.threadRoot !== undefined;
 
-    const isFailedSend = senderId === mx.getUserId() && messageStatus === 'failed';
+    const isFailedSend = senderId === myUserId && messageStatus === 'failed';
 
     return (
       <MessageBase
@@ -1034,7 +1035,7 @@ export const Message = as<'div', MessageProps>(
                   </IconButton>
                 )}
                 {timelineItem.kind === 'message' &&
-                  canEditItem(timelineItem, mx.getUserId()) &&
+                  canEditItem(timelineItem, myUserId) &&
                   onEditId && (
                     <IconButton
                       onClick={() => onEditId(timelineItem.eventId)}
@@ -1136,7 +1137,7 @@ export const Message = as<'div', MessageProps>(
                             </MenuItem>
                           )}
                           {timelineItem.kind === 'message' &&
-                            canEditItem(timelineItem, mx.getUserId()) &&
+                            canEditItem(timelineItem, myUserId) &&
                             onEditId && (
                               <MenuItem
                                 size="300"
@@ -1202,7 +1203,7 @@ export const Message = as<'div', MessageProps>(
                           )}
                         </Box>
                         {((timelineItem.kind !== 'redacted' && canDelete) ||
-                          senderId !== mx.getUserId()) && (
+                          senderId !== myUserId) && (
                           <>
                             <Line size="300" />
                             <Box direction="Column" gap="100" className={css.MessageMenuGroup}>
@@ -1213,7 +1214,7 @@ export const Message = as<'div', MessageProps>(
                                   onClose={closeMenu}
                                 />
                               )}
-                              {senderId !== mx.getUserId() && (
+                              {senderId !== myUserId && (
                                 <MessageReportItem
                                   roomId={roomId}
                                   eventId={timelineItem.eventId}
@@ -1297,7 +1298,8 @@ export const Event = as<'div', EventProps>(
     },
     ref
   ) => {
-    const mx = useMatrixClient();
+    const session = useCoreSession();
+    const myUserId = session?.userId ?? null;
     const [hover, setHover] = useState(false);
     const { hoverProps } = useHover({ onHoverChange: setHover });
     const { focusWithinProps } = useFocusWithin({ onFocusWithinChange: setHover });
@@ -1382,7 +1384,7 @@ export const Event = as<'div', EventProps>(
                           />
                         </Box>
                         {((timelineItem.kind !== 'redacted' && canDelete && !stateEvent) ||
-                          (timelineItem.sender !== mx.getUserId() && !stateEvent)) && (
+                          (timelineItem.sender !== myUserId && !stateEvent)) && (
                           <>
                             <Line size="300" />
                             <Box direction="Column" gap="100" className={css.MessageMenuGroup}>
@@ -1393,7 +1395,7 @@ export const Event = as<'div', EventProps>(
                                   onClose={closeMenu}
                                 />
                               )}
-                              {timelineItem.sender !== mx.getUserId() && (
+                              {timelineItem.sender !== myUserId && (
                                 <MessageReportItem
                                   roomId={roomId}
                                   eventId={timelineItem.eventId}

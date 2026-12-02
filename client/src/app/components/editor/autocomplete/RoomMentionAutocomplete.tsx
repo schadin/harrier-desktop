@@ -21,7 +21,6 @@ import { useKeyDown } from '../../../hooks/useKeyDown';
 import { RoomAvatar, RoomIcon } from '../../room-avatar';
 import { getViaServers } from '../../../plugins/via-servers';
 import { toMediaRef, useMediaSource } from '../../../utils/coreMedia';
-import { JoinRule } from '../../../../types/matrix/legacyStructural';
 
 type MentionAutoCompleteHandler = (roomAliasOrId: string, name: string) => void;
 
@@ -44,7 +43,7 @@ function MentionRoomAvatar({ room }: { room: RoomView }) {
       renderFallback={() => (
         <RoomIcon
           size={room.isDirect ? '50' : '100'}
-          joinRule={room.isDirect ? room.joinRule ?? JoinRule.Restricted : room.joinRule}
+          joinRule={room.isDirect ? room.joinRule ?? 'restricted' : room.joinRule}
           roomType={room.roomType}
           filled={room.isDirect || undefined}
         />

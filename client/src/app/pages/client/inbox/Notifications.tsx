@@ -19,7 +19,6 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { HTMLReactParserOptions } from 'html-react-parser';
 import { Opts as LinkifyOpts } from 'linkifyjs';
 import { useAtomValue } from 'jotai';
-import { JoinRule, RelationType } from '../../../../types/matrix/legacyStructural';
 import { Page, PageContent, PageContentCenter, PageHeader } from '../../../components/page';
 import { useCore } from '../../../hooks/useCore';
 import { getMxIdLocalPart } from '../../../utils/matrix';
@@ -389,7 +388,7 @@ function NotificationCard({
   } else {
     const relation = getRelationFromContent(event.content);
     replyEventId = relation?.['m.in_reply_to']?.event_id;
-    threadRootId = relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
+    threadRootId = relation?.rel_type === 'm.thread' ? relation.event_id : undefined;
   }
 
   const memberPowerTag = getMemberPowerTag(sender);
@@ -572,7 +571,7 @@ function RoomNotificationsGroupComp({
                 <RoomIcon
                   size="50"
                   roomType={roomType}
-                  joinRule={joinRule ?? JoinRule.Restricted}
+                  joinRule={joinRule ?? 'restricted'}
                   filled
                 />
               )}

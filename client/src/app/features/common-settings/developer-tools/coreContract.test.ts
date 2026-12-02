@@ -149,12 +149,12 @@ describe('core contract boundary', () => {
     const source = readTarget('src/app/components/user-profile/UserModeration.tsx');
     expect(source).not.toMatch(/useMatrixClient|mx\.(?:kick|ban|unban|invite)/);
     expect(source).toContain('useCore()');
-    expect(source).toContain('unwrapCoreResult(core.rooms.unban(room.roomId, userId))');
-    expect(source).toContain('unwrapCoreResult(core.rooms.kick(room.roomId, userId))');
-    expect(source).toContain('unwrapCoreResult(core.rooms.kick(room.roomId, userId, getReason()))');
-    expect(source).toContain('unwrapCoreResult(core.rooms.ban(room.roomId, userId, getReason()))');
+    expect(source).toContain('unwrapCoreResult(core.rooms.unban(roomId, userId))');
+    expect(source).toContain('unwrapCoreResult(core.rooms.kick(roomId, userId))');
+    expect(source).toContain('unwrapCoreResult(core.rooms.kick(roomId, userId, getReason()))');
+    expect(source).toContain('unwrapCoreResult(core.rooms.ban(roomId, userId, getReason()))');
     expect(source).toContain(
-      'unwrapCoreResult(core.rooms.invite(room.roomId, userId, getReason()))'
+      'unwrapCoreResult(core.rooms.invite(roomId, userId, getReason()))'
     );
     expect(source).toContain('const reason = reasonInputRef.current?.value.trim() || undefined;');
     expect(source).toContain("reasonInputRef.current.value = '';");
