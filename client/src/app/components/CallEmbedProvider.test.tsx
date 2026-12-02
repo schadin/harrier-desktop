@@ -12,6 +12,7 @@ const dismissIncoming = vi.fn(async () => ({ ok: true, value: undefined }));
 const decline = vi.fn(async () => ({ ok: true, value: undefined }));
 const buttonClicks: Array<() => void | Promise<void>> = [];
 let roomIsDirect = false;
+let joinedMock = false;
 
 vi.mock('../hooks/useCallEmbed', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
@@ -30,7 +31,7 @@ vi.mock('../hooks/useCallEmbed', () => {
       return ref;
     },
     useCallStart: () => startCall,
-    useCallJoined: () => false,
+    useCallJoined: () => joinedMock,
     useCallMemberSoundSync: () => undefined,
     useCallThemeSync: () => undefined,
     useCallHangupEvent: () => undefined,
@@ -121,6 +122,7 @@ const makeCore = (incoming: IncomingCallView | null, capabilitiesCalls = true): 
 describe('CallEmbedProvider incoming', () => {
   beforeEach(() => {
     roomIsDirect = false;
+    joinedMock = false;
     startCall.mockClear();
     navigateRoom.mockClear();
     dismissIncoming.mockClear();
@@ -181,5 +183,17 @@ describe('CallEmbedProvider incoming', () => {
     await buttonClicks[1](); // reject for DM
     expect(decline).toHaveBeenCalledWith('!r:ex', '$refD');
     expect(dismissIncoming).toHaveBeenCalledWith('$refD');
+  });
+
+  it('joined call hides incoming popup', () => {
+    joinedMock = true;
+    const core = makeCore(makeIncoming({ refEventId: '$refJ' }), true);
+    const html = renderToStaticMarkup(
+      <CoreProvider value={core}>
+        <CallEmbedProvider />
+      </CoreProvider>
+    );
+    expect(html).not.toContain('Incoming Call');
+    expect(buttonClicks.length).toBe(0);
   });
 });

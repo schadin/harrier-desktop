@@ -164,7 +164,7 @@ export class CallEmbed {
         await this.call.feedStateUpdate(toWidgetRoomEvent(item.event) as IRoomEvent);
         return;
       case 'to-device':
-        await this.call.feedToDevice(toWidgetToDeviceEvent(item.event) as any, item.encrypted);
+        await this.call.feedToDevice(toWidgetToDeviceEvent(item.event), item.encrypted);
         // eslint-disable-next-line no-useless-return
         return;
       default:

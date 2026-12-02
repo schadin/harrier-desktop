@@ -20,7 +20,7 @@ type CallStatusProps = {
 };
 
 export function CallStatus({ callEmbed }: CallStatusProps) {
-  const {roomId} = callEmbed;
+  const { roomId } = callEmbed;
 
   const callMembers = useCoreCallMembers(roomId);
   const screenSize = useScreenSize();

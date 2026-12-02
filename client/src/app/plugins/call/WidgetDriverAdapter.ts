@@ -139,7 +139,6 @@ export class WidgetDriverAdapter extends WidgetDriver {
       });
       if (!result.ok) {
         observer.update({ state: OpenIDRequestState.Blocked } as IOpenIDUpdate);
-        
       }
     } catch {
       observer.update({ state: OpenIDRequestState.Blocked } as IOpenIDUpdate);

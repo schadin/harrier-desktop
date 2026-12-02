@@ -216,8 +216,14 @@ function IncomingCallListener({ callEmbed, joined }: IncomingCallListenerProps) 
     async (roomId: RoomId, refEventId: EventId) => {
       try {
         await core.calls?.decline(roomId, refEventId);
+      } catch {
+        /* contain decline failure; dismiss still attempted */
       } finally {
-        await core.calls?.dismissIncoming(refEventId);
+        try {
+          await core.calls?.dismissIncoming(refEventId);
+        } catch {
+          /* contain dismiss failure */
+        }
       }
     },
     [core]
@@ -225,9 +231,21 @@ function IncomingCallListener({ callEmbed, joined }: IncomingCallListenerProps) 
 
   const handleAnswer = useCallback(
     async (roomId: RoomId, refEventId: EventId, video: boolean) => {
-      startCall(roomId, { microphone: true, video, sound: true });
-      await core.calls?.dismissIncoming(refEventId);
-      navigateRoom(roomId);
+      try {
+        startCall(roomId, { microphone: true, video, sound: true });
+      } catch {
+        /* contain start failure */
+      }
+      try {
+        await core.calls?.dismissIncoming(refEventId);
+      } catch {
+        /* contain dismiss failure */
+      }
+      try {
+        navigateRoom(roomId);
+      } catch {
+        /* contain navigation failure */
+      }
     },
     [core, startCall, navigateRoom]
   );

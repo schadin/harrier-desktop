@@ -73,7 +73,7 @@ function collectViolations(sourceText: string, fileName: string): string[] {
       }
     }
     if (ts.isIdentifier(node) && forbiddenNames.has(node.text)) {
-      const {parent} = node;
+      const { parent } = node;
       if (!ts.isImportSpecifier(parent) && !ts.isImportClause(parent)) {
         violations.push(`id:${node.text}`);
       }

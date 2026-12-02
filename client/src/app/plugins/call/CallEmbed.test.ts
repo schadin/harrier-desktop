@@ -197,4 +197,176 @@ describe('CallEmbed feed bridge', () => {
     embed.dispose();
     expect(session.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it('retries rejected item on ready and iframe load', async () => {
+    const { session, feedStore } = makeSession([makeFeedItem('c')]);
+    const feedEvent = vi.fn(async (): Promise<void> => {
+      throw new Error('nope');
+    });
+    const on = vi.fn();
+    const off = vi.fn();
+
+    vi.doMock('matrix-widget-api', () => {
+      class Widget {
+        url: string;
+
+        constructor(opts: { url: string }) {
+          this.url = opts.url;
+        }
+      }
+      class ClientWidgetApi {
+        feedEvent = feedEvent;
+
+        feedStateUpdate = vi.fn(async () => undefined);
+
+        feedToDevice = vi.fn(async () => undefined);
+
+        setViewedRoomId = vi.fn();
+
+        stop = vi.fn();
+
+        on = on;
+
+        off = off;
+
+        transport = { send: vi.fn(async () => undefined) };
+      }
+      return { Widget, ClientWidgetApi, WidgetApiToWidgetAction: { ThemeChange: 'theme' } };
+    });
+    vi.doMock('./WidgetDriverAdapter', () => ({ WidgetDriverAdapter: class {} }));
+
+    const { CallEmbed } = await import('./CallEmbed');
+    const container = new FakeContainer() as any;
+    const embed = new CallEmbed('!r:ex' as any, session, container);
+    await flush();
+    expect(session.acknowledgeFeed).not.toHaveBeenCalledWith(['c']);
+
+    feedEvent.mockImplementation(async () => undefined);
+    const readyCall = on.mock.calls.find((c: unknown[]) => c[0] === 'ready');
+    expect(readyCall).toBeTruthy();
+    readyCall![1]();
+    await flush();
+    expect(session.acknowledgeFeed).toHaveBeenCalledWith(['c']);
+
+    // iframe load retry path
+    session.acknowledgeFeed = vi.fn();
+    feedEvent.mockReset();
+    feedEvent.mockImplementationOnce(async () => {
+      throw new Error('nope2');
+    });
+    feedStore.publish({ items: [makeFeedItem('d')], readMarkers: { '!r:ex': '$r2' } as any });
+    await flush();
+    expect(session.acknowledgeFeed).not.toHaveBeenCalledWith(['d']);
+    feedEvent.mockImplementation(async () => undefined);
+    (embed.iframe as any).onload?.();
+    await flush();
+    expect(session.acknowledgeFeed).toHaveBeenCalledWith(['d']);
+  });
+
+  it('does not ack late resolve or reject after dispose', async () => {
+    let resolveFeed: (() => void) | undefined;
+    let rejectFeed: ((e: unknown) => void) | undefined;
+    const feedEvent = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          resolveFeed = resolve;
+          rejectFeed = reject;
+        })
+    );
+    const { session } = makeSession([makeFeedItem('x'), makeFeedItem('y')]);
+
+    vi.doMock('matrix-widget-api', () => {
+      class Widget {
+        url: string;
+
+        constructor(opts: { url: string }) {
+          this.url = opts.url;
+        }
+      }
+      class ClientWidgetApi {
+        feedEvent = feedEvent;
+
+        feedStateUpdate = vi.fn(async () => undefined);
+
+        feedToDevice = vi.fn(async () => undefined);
+
+        setViewedRoomId = vi.fn();
+
+        stop = vi.fn();
+
+        on = vi.fn();
+
+        off = vi.fn();
+
+        transport = { send: vi.fn(async () => undefined) };
+      }
+      return { Widget, ClientWidgetApi, WidgetApiToWidgetAction: { ThemeChange: 'theme' } };
+    });
+    vi.doMock('./WidgetDriverAdapter', () => ({ WidgetDriverAdapter: class {} }));
+
+    const { CallEmbed } = await import('./CallEmbed');
+    const container = new FakeContainer() as any;
+    const embed = new CallEmbed('!r:ex' as any, session, container);
+    await flush();
+    expect(feedEvent).toHaveBeenCalledTimes(2);
+
+    embed.dispose();
+    resolveFeed?.();
+    rejectFeed?.(new Error('late'));
+    await flush();
+    expect(session.acknowledgeFeed).not.toHaveBeenCalled();
+  });
+
+  it('maps to-device feed item to widget-api shape', async () => {
+    const feedToDevice = vi.fn(async () => undefined);
+    const { session } = makeSession([
+      {
+        key: 'td1',
+        kind: 'to-device',
+        event: { sender: '@u:ex', type: 'm.to', content: { k: 'v' } },
+        encrypted: true,
+        decryption: 'decrypted',
+      } as any,
+    ]);
+
+    vi.doMock('matrix-widget-api', () => {
+      class Widget {
+        url: string;
+
+        constructor(opts: { url: string }) {
+          this.url = opts.url;
+        }
+      }
+      class ClientWidgetApi {
+        feedEvent = vi.fn(async () => undefined);
+
+        feedStateUpdate = vi.fn(async () => undefined);
+
+        feedToDevice = feedToDevice;
+
+        setViewedRoomId = vi.fn();
+
+        stop = vi.fn();
+
+        on = vi.fn();
+
+        off = vi.fn();
+
+        transport = { send: vi.fn(async () => undefined) };
+      }
+      return { Widget, ClientWidgetApi, WidgetApiToWidgetAction: { ThemeChange: 'theme' } };
+    });
+    vi.doMock('./WidgetDriverAdapter', () => ({ WidgetDriverAdapter: class {} }));
+
+    const { CallEmbed } = await import('./CallEmbed');
+    const container = new FakeContainer() as any;
+    const embed = new CallEmbed('!r:ex' as any, session, container);
+    expect(embed.roomId).toBe('!r:ex');
+    await flush();
+    expect(feedToDevice).toHaveBeenCalledWith(
+      { sender: '@u:ex', type: 'm.to', content: { k: 'v' } },
+      true
+    );
+    expect(session.acknowledgeFeed).toHaveBeenCalledWith(['td1']);
+  });
 });
