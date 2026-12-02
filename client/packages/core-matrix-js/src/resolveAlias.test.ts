@@ -25,6 +25,20 @@ describe('matrix-js resolveAlias adapter', () => {
     }
   });
 
+  it('returns null when alias lookup has no room id', async () => {
+    const driver = createSyncDriver();
+    const core = createMatrixJsCore(driver.client);
+    vi.spyOn(driver.client, 'getRoomIdForAlias').mockResolvedValue({} as never);
+    try {
+      expect(await core.rooms.resolveAlias('#empty:example.org')).toEqual({
+        ok: true,
+        value: null,
+      });
+    } finally {
+      await core.auth.stop();
+    }
+  });
+
   it('normalizes not-found errors', async () => {
     const driver = createSyncDriver();
     const core = createMatrixJsCore(driver.client);

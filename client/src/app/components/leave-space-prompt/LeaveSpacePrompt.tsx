@@ -17,7 +17,7 @@ import {
   Spinner,
 } from 'folds';
 
-import type { CoreError } from '@harrier/core';
+import type { CoreError, HarrierCore } from '@harrier/core';
 import { useCore } from '../../hooks/useCore';
 import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
 import { unwrapCoreResult } from '../../utils/coreRoomActions';
@@ -28,12 +28,16 @@ type LeaveSpacePromptProps = {
   onDone: () => void;
   onCancel: () => void;
 };
+
+export const leaveSpace = (core: HarrierCore, roomId: string): Promise<void> =>
+  unwrapCoreResult(core.rooms.leave(roomId));
+
 export function LeaveSpacePrompt({ roomId, onDone, onCancel }: LeaveSpacePromptProps) {
   const core = useCore();
 
   const [leaveState, leaveRoom] = useAsyncCallback<undefined, CoreError, []>(
     useCallback(async () => {
-      await unwrapCoreResult(core.rooms.leave(roomId));
+      await leaveSpace(core, roomId);
     }, [core, roomId])
   );
 

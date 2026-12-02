@@ -46,6 +46,7 @@ describe('task 11.2i1 residual raw consumers boundary', () => {
   it.each(files)('%s has no forbidden raw imports/handles', (rel) => {
     const source = read(rel);
     expect(source).not.toMatch(/\buseMatrixClient\b/);
+    expect(source).not.toMatch(/\bgetMatrixClient\b/);
     expect(hasNamedImport(source, 'useRoom', /\/hooks\/useRoom$/)).toBe(false);
     expect(hasNamedImport(source, 'useSpaceOptionally', /\/hooks\/useSpace$/)).toBe(false);
     expect(source).not.toMatch(/\bMatrixErrorLike\b/);
