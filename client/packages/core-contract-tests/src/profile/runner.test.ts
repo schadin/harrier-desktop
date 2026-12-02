@@ -95,7 +95,11 @@ function createFakeHarness(responses: FakeResponses = {}) {
     },
     login: async (baseUrl: string, request: Readonly<Record<string, unknown>>) => {
       calls.push(`auth.login ${String(request.type)}`);
-      return (responses.login ?? (() => passwordLoginResult))(baseUrl, request);
+      return (
+        responses.login ??
+        ((_baseUrl: string, body: Readonly<Record<string, unknown>>) =>
+          body.type === 'm.login.token' ? tokenLoginResult : passwordLoginResult)
+      )(baseUrl, request);
     },
     loginFlows: async (baseUrl: string) => {
       calls.push(`auth.loginFlows ${baseUrl}`);
