@@ -18,3 +18,6 @@ export * from './cases/notifications';
 export * from './cases/notifications-contract';
 export * from './cases/auth';
 export * from './cases/error';
+export * from './profile/schema';
+export * from './profile/runner';
+export * from './profile/documents';
