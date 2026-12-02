@@ -17,7 +17,7 @@
 - все события и данные приходят как plain data (`RoomView`, `TimelineItem`, `DeviceView`, `VerificationRequestView` и т. д.).
 
 React-слой получает ядро через `CoreProvider` / `useCore()`. Для типовых задач есть хуки `useCoreRoom`, `useCoreRoomMeta`, `useCoreTimeline`, `useUserPresence`, `useDeviceList` и другие.
-На этапе миграции часть legacy-мостов (`useMatrixClient`, `useRoom`, custom HTML/calls) временно сохраняется; они удаляются по мере перевода потребителей на доменные модули.
+UI использует core-контракт и модули доменов без legacy-мостов.
 
 ## Модули контракта
 

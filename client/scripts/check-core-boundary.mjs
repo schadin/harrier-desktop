@@ -109,6 +109,21 @@ const sdkEventMapKeys = new Set([
   'toDeviceEvent',
 ]);
 
+const forbiddenStructuralMethods = new Set([
+  'getLiveTimeline',
+  'getTimelineForEvent',
+  'getUnfilteredTimelineSet',
+  'findEventById',
+  'getEffectiveEvent',
+  'attemptDecryption',
+  'decryptEventIfNeeded',
+  'authedRequest',
+  'createMessagesRequest',
+  'timestampToEvent',
+  'getSortedAnnotationsByKey',
+  'getChildEventsForEvent',
+]);
+
 const checkRawIdentifiers = (file, source) => {
   const visit = (node) => {
     if (ts.isIdentifier(node) && rawIdentifiers.has(node.text)) {
@@ -132,6 +147,17 @@ const checkRawIdentifiers = (file, source) => {
     ) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
       errors.push(`${rel(file)}: raw event map key ${node.name.text} вне adapter (строка ${line})`);
+    }
+    if (ts.isMethodSignature(node) || ts.isPropertySignature(node)) {
+      const name = node.name;
+      const textName =
+        ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)
+          ? name.text
+          : null;
+      if (textName && forbiddenStructuralMethods.has(textName)) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        errors.push(`${rel(file)}: raw structural method ${textName} вне adapter (строка ${line})`);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -234,7 +260,12 @@ const expectedIndex = new Map([
 ]);
 
 const checkAdapterIndex = () => {
-  if (!fs.existsSync(adapterIndex)) return;
+  if (!fs.existsSync(adapterIndex)) {
+    if (fs.existsSync(adapterDir)) {
+      errors.push(`${rel(adapterIndex)}: отсутствует public index адаптера`);
+    }
+    return;
+  }
   const { source } = parse(adapterIndex);
   const actual = new Map();
   source.statements.forEach((statement) => {

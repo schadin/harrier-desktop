@@ -37,5 +37,8 @@ describe('@harrier/core-matrix-js public API', () => {
     // @ts-expect-error raw options must not be public
     type _LegacyOptions = import('@harrier/core-matrix-js').MatrixJsClientOptions;
     expect(undefined as unknown as _LegacyOptions).toBeUndefined();
+    // @ts-expect-error deep import must not be public
+    type _Deep = typeof import('@harrier/core-matrix-js/session');
+    expect(undefined as unknown as _Deep).toBeUndefined();
   });
 });

@@ -52,6 +52,8 @@ describe('core boundary CLI', () => {
   it('accepts matrix-js-sdk imports in the core-matrix-js adapter', () => {
     const result = runBoundary({
       'packages/core-matrix-js/src/adapter.ts': `${sdkClientImport}export type Client = MatrixClient;\n`,
+      'packages/core-matrix-js/src/index.ts':
+        "export { createMatrixJsCoreFromSession } from './session';\nexport { createAuthOperations } from './auth';\nexport type { MatrixJsSession, MatrixJsCoreOptions } from './session';\n",
     });
 
     expectAccepted(result);
@@ -80,6 +82,8 @@ describe('core boundary CLI', () => {
     const result = runBoundary({
       'packages/core-matrix-js/src/adapter.ts':
         'export type Handlers = EventTimelineSetHandlerMap;\n',
+      'packages/core-matrix-js/src/index.ts':
+        "export { createMatrixJsCoreFromSession } from './session';\nexport { createAuthOperations } from './auth';\nexport type { MatrixJsSession, MatrixJsCoreOptions } from './session';\n",
     });
 
     expectAccepted(result);
@@ -155,6 +159,15 @@ describe('core boundary CLI', () => {
     expect(result.stderr).toContain('RoomLike');
   });
 
+  it('rejects renamed raw structural method signatures in src', () => {
+    const result = runBoundary({
+      'src/legacy.ts':
+        'export interface RenamedTimeline {\n  getLiveTimeline(): unknown;\n  getTimelineForEvent(id: string): unknown;\n  findEventById(id: string): unknown;\n}\n',
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('getLiveTimeline');
+  });
+
   it('accepts adapter-internal raw identifiers outside public index', () => {
     const result = runBoundary({
       'packages/core-matrix-js/src/internal.ts': `${sdkClientImport}export const x = (client: MatrixClient) => client;\n`,
@@ -181,6 +194,14 @@ describe('core boundary CLI', () => {
     expectAccepted(result);
   });
 
+  it('rejects missing adapter public index when adapter exists', () => {
+    const result = runBoundary({
+      'packages/core-matrix-js/src/adapter.ts': `${sdkClientImport}export type Client = MatrixClient;\n`,
+    });
+    expectRejected(result);
+    expect(result.stderr).toContain('отсутствует public index адаптера');
+  });
+
   it('allows only documented core-matrix-js factory imports in src', () => {
     const result = runBoundary({
       'src/client/initMatrix.ts':
@@ -203,5 +224,12 @@ describe('core boundary CLI', () => {
     });
     expectRejected(result);
     expect(result.stderr).toContain('matrix-widget-api');
+  });
+
+  it('ignores raw identifiers in comments and strings', () => {
+    const result = runBoundary({
+      'src/view.ts': "// getMatrixClient RoomLike\nexport const x = 'getMatrixClient RoomLike';\n",
+    });
+    expectAccepted(result);
   });
 });
