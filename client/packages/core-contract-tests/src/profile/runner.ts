@@ -4,7 +4,6 @@ import type {
   ProfileDocument,
   ProfileOperation,
   ProfileSnapshotExpectation,
-  ProfileSnapshotStore,
   ProfileTransportStub,
 } from './schema';
 
@@ -167,8 +166,44 @@ export function formatJsonDiff(expected: unknown, actual: unknown): string {
   return lines.length === 0 ? 'значения совпадают' : lines.join('\n');
 }
 
-function snapshotStore(core: HarrierCore, store: ProfileSnapshotStore): unknown {
-  switch (store) {
+function unimplementedOperation(operation: ProfileOperation): never {
+  throw new ProfileRunError(
+    'unimplemented',
+    operation.id,
+    `операция ${operation.op} пока не реализована в runner профиля`
+  );
+}
+
+function unimplementedSnapshot(snapshot: ProfileSnapshotExpectation): never {
+  throw new ProfileRunError(
+    'unimplemented',
+    snapshot.id ?? snapshot.store,
+    `хранилище snapshot ${snapshot.store} пока не реализовано в runner профиля`
+  );
+}
+
+async function readRoomsAll(operation: ProfileOperation): Promise<CoreResult<unknown>> {
+  return unimplementedOperation(operation);
+}
+
+async function readRoom(operation: ProfileOperation): Promise<CoreResult<unknown>> {
+  return unimplementedOperation(operation);
+}
+
+async function readTimeline(operation: ProfileOperation): Promise<CoreResult<unknown>> {
+  return unimplementedOperation(operation);
+}
+
+async function paginateTimeline(operation: ProfileOperation): Promise<CoreResult<unknown>> {
+  return unimplementedOperation(operation);
+}
+
+async function applyFixtureOperation(operation: ProfileOperation): Promise<CoreResult<unknown>> {
+  return unimplementedOperation(operation);
+}
+
+function snapshotStore(core: HarrierCore, snapshot: ProfileSnapshotExpectation): unknown {
+  switch (snapshot.store) {
     case 'auth.session':
       return core.auth.session.getSnapshot().value;
     case 'auth.sync':
@@ -177,14 +212,19 @@ function snapshotStore(core: HarrierCore, store: ProfileSnapshotStore): unknown 
       return core.auth.capabilities.getSnapshot().value;
     case 'auth.authMetadata':
       return core.auth.authMetadata.getSnapshot().value;
+    case 'rooms.all':
+    case 'rooms.list':
+    case 'rooms.room':
+    case 'timeline.timeline':
+      return unimplementedSnapshot(snapshot);
     default:
-      throw new Error(`Неизвестное хранилище snapshot: ${String(store)}`);
+      throw new Error(`Неизвестное хранилище snapshot: ${String(snapshot.store)}`);
   }
 }
 
 function assertSnapshot(core: HarrierCore, snapshot: ProfileSnapshotExpectation): void {
   const operationId = snapshot.id ?? snapshot.store;
-  const actual = normalizeJson(snapshotStore(core, snapshot.store));
+  const actual = normalizeJson(snapshotStore(core, snapshot));
   const expected = normalizeJson(snapshot.expect);
   if (jsonEqual(expected, actual)) return;
 
@@ -208,6 +248,16 @@ async function executeOperation(
       return auth.login(operation.args[0] as string, operation.args[1] as LoginRequestView);
     case 'auth.loginFlows':
       return auth.loginFlows(operation.args[0] as string);
+    case 'rooms.all':
+      return readRoomsAll(operation);
+    case 'rooms.room':
+      return readRoom(operation);
+    case 'timeline.timeline':
+      return readTimeline(operation);
+    case 'timeline.paginateBackward':
+      return paginateTimeline(operation);
+    case 'sync.applyFixture':
+      return applyFixtureOperation(operation);
     default:
       throw new Error(`Неизвестная операция: ${String(operation.op)}`);
   }
@@ -223,6 +273,7 @@ async function runOperation(auth: AuthOperations, operation: ProfileOperation): 
   try {
     result = await executeOperation(auth, operation);
   } catch (error) {
+    if (error instanceof ProfileRunError && error.code === 'unimplemented') throw error;
     throw new ProfileRunError(
       'unexpected-error',
       operation.id,
