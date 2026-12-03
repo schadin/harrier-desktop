@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import authProfileJson from '../../profiles/read-only/v1/auth.json';
+import roomsProfileJson from '../../profiles/read-only/v1/rooms.json';
+import timelineProfileJson from '../../profiles/read-only/v1/timeline.json';
 import {
+  listProfileDocuments,
   parseProfileDocument,
   ProfileValidationError,
   readOnlyProfileDocumentSources,
@@ -68,6 +71,51 @@ describe('parseProfileDocument', () => {
     });
   });
 
+  it('принимает документ комнат профиля read-only v1', () => {
+    const doc = parseProfileDocument(roomsProfileJson);
+
+    expect(doc.name).toBe('rooms');
+    expect(doc.operations.map((operation) => operation.op)).toEqual([
+      'rooms.all',
+      'rooms.room',
+      'rooms.room',
+      'sync.applyFixture',
+      'rooms.all',
+      'rooms.room',
+    ]);
+    expect(doc.snapshots?.map((snapshot) => snapshot.store)).toEqual([
+      'rooms.all',
+      'rooms.list',
+      'rooms.room',
+      'rooms.room',
+    ]);
+  });
+
+  it('принимает документ таймлайна профиля read-only v1', () => {
+    const doc = parseProfileDocument(timelineProfileJson);
+
+    expect(doc.name).toBe('timeline');
+    expect(doc.operations.map((operation) => operation.op)).toEqual([
+      'timeline.timeline',
+      'sync.applyFixture',
+      'timeline.timeline',
+      'timeline.paginateBackward',
+      'timeline.timeline',
+    ]);
+    expect(doc.snapshots?.map((snapshot) => snapshot.store)).toEqual(['timeline.timeline']);
+  });
+
+  it('listProfileDocuments находит auth, rooms и timeline', () => {
+    const docs = listProfileDocuments();
+
+    expect(docs.map((doc) => doc.name)).toEqual(['auth', 'rooms', 'timeline']);
+    expect(readOnlyProfileDocumentSources.map((source) => source.path)).toEqual([
+      'profiles/read-only/v1/auth.json',
+      'profiles/read-only/v1/rooms.json',
+      'profiles/read-only/v1/timeline.json',
+    ]);
+  });
+
   it('отвергает неизвестную версию документа', () => {
     const error = expectValidationCode({ ...validDocument(), version: 2 }, 'unknown-version');
 
@@ -119,7 +167,7 @@ describe('parseProfileDocument', () => {
     expectValidationCode(
       {
         ...document,
-        snapshots: [{ store: 'rooms.list', expect: [] }],
+        snapshots: [{ store: 'rooms.unknown', expect: [] }],
       },
       'unknown-snapshot-store'
     );

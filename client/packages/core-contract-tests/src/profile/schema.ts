@@ -9,25 +9,46 @@ export type ProfileName = typeof PROFILE_NAME_READ_ONLY;
 
 export const PROFILE_NAMES: readonly ProfileName[] = [PROFILE_NAME_READ_ONLY];
 
-export type ProfileOperationName = 'auth.discover' | 'auth.login' | 'auth.loginFlows';
+export type ProfileOperationName =
+  | 'auth.discover'
+  | 'auth.login'
+  | 'auth.loginFlows'
+  | 'rooms.all'
+  | 'rooms.room'
+  | 'timeline.timeline'
+  | 'timeline.paginateBackward'
+  | 'sync.applyFixture';
 
 export const PROFILE_OPERATION_NAMES: readonly ProfileOperationName[] = [
   'auth.discover',
   'auth.login',
   'auth.loginFlows',
+  'rooms.all',
+  'rooms.room',
+  'timeline.timeline',
+  'timeline.paginateBackward',
+  'sync.applyFixture',
 ];
 
 export type ProfileSnapshotStore =
   | 'auth.session'
   | 'auth.sync'
   | 'auth.capabilities'
-  | 'auth.authMetadata';
+  | 'auth.authMetadata'
+  | 'rooms.all'
+  | 'rooms.list'
+  | 'rooms.room'
+  | 'timeline.timeline';
 
 export const PROFILE_SNAPSHOT_STORES: readonly ProfileSnapshotStore[] = [
   'auth.session',
   'auth.sync',
   'auth.capabilities',
   'auth.authMetadata',
+  'rooms.all',
+  'rooms.list',
+  'rooms.room',
+  'timeline.timeline',
 ];
 
 const CORE_ERROR_CODES: readonly CoreErrorCode[] = [
@@ -70,6 +91,7 @@ export type ProfileOperation = {
 export type ProfileSnapshotExpectation = {
   readonly id?: string;
   readonly store: ProfileSnapshotStore;
+  readonly args?: readonly unknown[];
   readonly expect: unknown;
 };
 
@@ -239,6 +261,24 @@ function parseOperationArguments(
     if (args.length !== 1) invalid(path, 'auth.loginFlows принимает один аргумент');
     checkString(0);
   }
+  if (op === 'rooms.all') {
+    if (args.length !== 0) invalid(path, 'rooms.all не принимает аргументов');
+  }
+  if (op === 'rooms.room' || op === 'timeline.timeline') {
+    if (args.length !== 1) invalid(path, `${op} принимает один идентификатор комнаты`);
+    checkString(0);
+  }
+  if (op === 'timeline.paginateBackward') {
+    if (args.length !== 2) invalid(path, 'timeline.paginateBackward принимает два аргумента');
+    checkString(0);
+    if (typeof args[1] !== 'number' || !Number.isInteger(args[1])) {
+      invalid(`${path}[1]`, 'размер страницы должен быть целым числом');
+    }
+  }
+  if (op === 'sync.applyFixture') {
+    if (args.length !== 1) invalid(path, 'sync.applyFixture принимает одну фикстуру');
+    parseFixture(args[0], `${path}[0]`);
+  }
   return args;
 }
 
@@ -305,12 +345,18 @@ function parseSnapshotExpectation(value: unknown, path: string): ProfileSnapshot
       `неизвестное хранилище snapshot: ${store}`
     );
   }
+  let args: readonly unknown[] | undefined;
+  if (hasOwn(value, 'args') && value.args !== undefined) {
+    if (!Array.isArray(value.args)) invalid(`${path}.args`, 'поле args должно быть массивом');
+    args = value.args as readonly unknown[];
+  }
   if (!hasOwn(value, 'expect') || value.expect === undefined) {
     missing(path, 'expect');
   }
   return {
     ...(id === undefined ? {} : { id }),
     store: store as ProfileSnapshotStore,
+    ...(args === undefined ? {} : { args }),
     expect: value.expect,
   };
 }

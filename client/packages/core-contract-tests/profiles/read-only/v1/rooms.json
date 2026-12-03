@@ -1,0 +1,417 @@
+{
+  "version": 1,
+  "profile": "read-only",
+  "name": "rooms",
+  "description": "Комнаты initial sync, projected views и инкрементальное обновление имени и членства.",
+  "core": { "crypto": false },
+  "fixture": {
+    "rooms": [
+      {
+        "roomId": "!general:example.org",
+        "membership": "join",
+        "name": "General",
+        "topic": "Discuss Harrier",
+        "encrypted": false,
+        "roomVersion": "10",
+        "unread": { "total": 2, "highlight": 1 }
+      },
+      { "roomId": "!invite:example.org", "membership": "invite", "name": "Invite" },
+      { "roomId": "!left:example.org", "membership": "leave", "name": "Left" },
+      { "roomId": "!dm:example.org", "membership": "join", "name": "Alice", "direct": true },
+      {
+        "roomId": "!space:example.org",
+        "membership": "join",
+        "name": "Team",
+        "space": true,
+        "children": ["!general:example.org"]
+      },
+      { "roomId": "!empty:example.org", "membership": "join", "name": "Empty" }
+    ]
+  },
+  "operations": [
+    {
+      "id": "all-initial",
+      "op": "rooms.all",
+      "args": [],
+      "expect": {
+        "ok": true,
+        "value": [
+          {
+            "roomId": "!general:example.org",
+            "name": "General",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": false,
+            "unread": { "total": 2, "highlight": 1 },
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!invite:example.org",
+            "name": "Invite",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "invite",
+            "isDirect": false,
+            "isSpace": false,
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!left:example.org",
+            "name": "Left",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "leave",
+            "isDirect": false,
+            "isSpace": false,
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!dm:example.org",
+            "name": "Alice",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": true,
+            "isSpace": false,
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!space:example.org",
+            "name": "Team",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": true,
+            "roomType": "m.space",
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!empty:example.org",
+            "name": "Empty",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": false,
+            "notificationMode": "all"
+          }
+        ]
+      }
+    },
+    {
+      "id": "room-general-initial",
+      "op": "rooms.room",
+      "args": ["!general:example.org"],
+      "expect": {
+        "ok": true,
+        "value": {
+          "roomId": "!general:example.org",
+          "name": "General",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "unread": { "total": 2, "highlight": 1 },
+          "notificationMode": "all",
+          "topic": "Discuss Harrier",
+          "encrypted": false,
+          "guestCanJoin": false,
+          "memberCount": 0,
+          "joinRule": "invite",
+          "roomVersion": "10",
+          "dmUserId": "@tester:example.org",
+          "viaServers": [],
+          "spaceChildren": []
+        }
+      }
+    },
+    {
+      "id": "room-invite-initial",
+      "op": "rooms.room",
+      "args": ["!invite:example.org"],
+      "expect": {
+        "ok": true,
+        "value": {
+          "roomId": "!invite:example.org",
+          "name": "Invite",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "invite",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all",
+          "encrypted": false,
+          "guestCanJoin": false,
+          "memberCount": 0,
+          "joinRule": "invite",
+          "dmUserId": "@tester:example.org",
+          "viaServers": [],
+          "spaceChildren": []
+        }
+      }
+    },
+    {
+      "id": "incremental-sync",
+      "op": "sync.applyFixture",
+      "args": [
+        {
+          "rooms": [
+            { "roomId": "!general:example.org", "membership": "join", "name": "Renamed" },
+            { "roomId": "!invite:example.org", "membership": "join", "name": "Joined" }
+          ]
+        }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "all-updated",
+      "op": "rooms.all",
+      "args": [],
+      "expect": {
+        "ok": true,
+        "value": [
+          {
+            "roomId": "!general:example.org",
+            "name": "Renamed",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": false,
+            "unread": { "total": 2, "highlight": 1 },
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!invite:example.org",
+            "name": "Joined",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": false,
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!left:example.org",
+            "name": "Left",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "leave",
+            "isDirect": false,
+            "isSpace": false,
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!dm:example.org",
+            "name": "Alice",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": true,
+            "isSpace": false,
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!space:example.org",
+            "name": "Team",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": true,
+            "roomType": "m.space",
+            "notificationMode": "all"
+          },
+          {
+            "roomId": "!empty:example.org",
+            "name": "Empty",
+            "lastActiveTimestamp": -9007199254740991,
+            "membership": "join",
+            "isDirect": false,
+            "isSpace": false,
+            "notificationMode": "all"
+          }
+        ]
+      }
+    },
+    {
+      "id": "room-invite-updated",
+      "op": "rooms.room",
+      "args": ["!invite:example.org"],
+      "expect": {
+        "ok": true,
+        "value": {
+          "roomId": "!invite:example.org",
+          "name": "Joined",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all",
+          "encrypted": false,
+          "guestCanJoin": false,
+          "memberCount": 0,
+          "joinRule": "invite",
+          "dmUserId": "@tester:example.org",
+          "viaServers": [],
+          "spaceChildren": []
+        }
+      }
+    }
+  ],
+  "snapshots": [
+    {
+      "id": "all-final",
+      "store": "rooms.all",
+      "args": [],
+      "expect": [
+        {
+          "roomId": "!general:example.org",
+          "name": "Renamed",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "unread": { "total": 2, "highlight": 1 },
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!invite:example.org",
+          "name": "Joined",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!left:example.org",
+          "name": "Left",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "leave",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!dm:example.org",
+          "name": "Alice",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": true,
+          "isSpace": false,
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!space:example.org",
+          "name": "Team",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": true,
+          "roomType": "m.space",
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!empty:example.org",
+          "name": "Empty",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all"
+        }
+      ]
+    },
+    {
+      "id": "list-final",
+      "store": "rooms.list",
+      "args": [],
+      "expect": [
+        {
+          "roomId": "!general:example.org",
+          "name": "Renamed",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "unread": { "total": 2, "highlight": 1 },
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!invite:example.org",
+          "name": "Joined",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!dm:example.org",
+          "name": "Alice",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": true,
+          "isSpace": false,
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!space:example.org",
+          "name": "Team",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": true,
+          "roomType": "m.space",
+          "notificationMode": "all"
+        },
+        {
+          "roomId": "!empty:example.org",
+          "name": "Empty",
+          "lastActiveTimestamp": -9007199254740991,
+          "membership": "join",
+          "isDirect": false,
+          "isSpace": false,
+          "notificationMode": "all"
+        }
+      ]
+    },
+    {
+      "id": "room-general-final",
+      "store": "rooms.room",
+      "args": ["!general:example.org"],
+      "expect": {
+        "roomId": "!general:example.org",
+        "name": "Renamed",
+        "lastActiveTimestamp": -9007199254740991,
+        "membership": "join",
+        "isDirect": false,
+        "isSpace": false,
+        "unread": { "total": 2, "highlight": 1 },
+        "notificationMode": "all",
+        "topic": "Discuss Harrier",
+        "encrypted": false,
+        "guestCanJoin": false,
+        "memberCount": 0,
+        "joinRule": "invite",
+        "roomVersion": "10",
+        "dmUserId": "@tester:example.org",
+        "viaServers": [],
+        "spaceChildren": []
+      }
+    },
+    {
+      "id": "room-invite-final",
+      "store": "rooms.room",
+      "args": ["!invite:example.org"],
+      "expect": {
+        "roomId": "!invite:example.org",
+        "name": "Joined",
+        "lastActiveTimestamp": -9007199254740991,
+        "membership": "join",
+        "isDirect": false,
+        "isSpace": false,
+        "notificationMode": "all",
+        "encrypted": false,
+        "guestCanJoin": false,
+        "memberCount": 0,
+        "joinRule": "invite",
+        "dmUserId": "@tester:example.org",
+        "viaServers": [],
+        "spaceChildren": []
+      }
+    }
+  ]
+}

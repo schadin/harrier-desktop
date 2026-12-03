@@ -1,0 +1,861 @@
+{
+  "version": 1,
+  "profile": "read-only",
+  "name": "timeline",
+  "description": "Таймлайн: live-события, state, redaction, formatted body, вложения, reply, edit, реакции, метки прочтения и history back.",
+  "core": { "crypto": false },
+  "fixture": {
+    "rooms": [
+      {
+        "roomId": "!room:example.org",
+        "membership": "join",
+        "name": "Room",
+        "backwardToken": "history-token",
+        "messages": [
+          { "eventId": "$1", "sender": "@alice:example.org", "body": "first", "timestamp": 1000 },
+          {
+            "eventId": "$2",
+            "sender": "@bob:example.org",
+            "body": "bold",
+            "formattedBody": "<b>bold</b>",
+            "timestamp": 2000
+          },
+          {
+            "eventId": "$3",
+            "sender": "@alice:example.org",
+            "body": "cat.png",
+            "msgtype": "m.image",
+            "url": "mxc://example.org/cat",
+            "filename": "cat.png",
+            "info": { "mimetype": "image/png", "size": 1024, "w": 320, "h": 240 },
+            "timestamp": 3000
+          },
+          {
+            "eventId": "$4",
+            "sender": "@carol:example.org",
+            "body": "answer",
+            "replyTo": "$1",
+            "timestamp": 4000
+          },
+          {
+            "eventId": "$5",
+            "sender": "@bob:example.org",
+            "body": "fixed",
+            "formattedBody": "<i>fixed</i>",
+            "replaces": "$2",
+            "timestamp": 5000
+          },
+          {
+            "eventId": "$6",
+            "sender": "@alice:example.org",
+            "body": "secret",
+            "redacted": true,
+            "timestamp": 6000
+          },
+          {
+            "eventId": "$7",
+            "sender": "@alice:example.org",
+            "body": "ciphertext",
+            "encrypted": true,
+            "failure": "missing-keys",
+            "timestamp": 7000
+          },
+          {
+            "eventId": "$8",
+            "sender": "@alice:example.org",
+            "body": "",
+            "eventType": "org.example.custom",
+            "content": { "custom": true },
+            "timestamp": 8000
+          }
+        ],
+        "timelineStateEvents": [
+          {
+            "eventId": "$state",
+            "sender": "@alice:example.org",
+            "type": "m.room.topic",
+            "stateKey": "",
+            "content": { "topic": "Topic" },
+            "prevContent": { "topic": "Old topic" },
+            "timestamp": 9000
+          }
+        ],
+        "reactions": [
+          { "eventId": "$r1", "target": "$1", "sender": "@bob:example.org", "key": "👍" },
+          { "eventId": "$r2", "target": "$1", "sender": "@carol:example.org", "key": "👍" }
+        ],
+        "receipts": [
+          { "eventId": "$1", "userId": "@bob:example.org" },
+          { "eventId": "$4", "userId": "@tester:example.org" }
+        ],
+        "history": {
+          "messages": [
+            {
+              "eventId": "$old",
+              "sender": "@alice:example.org",
+              "body": "older",
+              "timestamp": 500
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "operations": [
+    {
+      "id": "timeline-initial",
+      "op": "timeline.timeline",
+      "args": ["!room:example.org"],
+      "expect": {
+        "ok": true,
+        "value": {
+          "roomId": "!room:example.org",
+          "items": [
+            {
+              "eventId": "$1",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 1000,
+              "eventType": "m.room.message",
+              "reactions": [
+                {
+                  "key": "👍",
+                  "count": 2,
+                  "senders": ["@bob:example.org", "@carol:example.org"],
+                  "events": [
+                    { "eventId": "$r1", "sender": "@bob:example.org", "key": "👍" },
+                    { "eventId": "$r2", "sender": "@carol:example.org", "key": "👍" }
+                  ]
+                }
+              ],
+              "kind": "message",
+              "preview": "first",
+              "content": {
+                "msgtype": "m.text",
+                "body": "first",
+                "raw": { "msgtype": "m.text", "body": "first" }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$2",
+              "roomId": "!room:example.org",
+              "sender": "@bob:example.org",
+              "timestamp": 2000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "fixed",
+              "content": {
+                "msgtype": "m.text",
+                "body": "fixed",
+                "formattedBody": "<i>fixed</i>",
+                "format": "org.matrix.custom.html",
+                "raw": {
+                  "msgtype": "m.text",
+                  "body": "fixed",
+                  "formatted_body": "<i>fixed</i>",
+                  "format": "org.matrix.custom.html"
+                }
+              },
+              "status": "sent",
+              "edited": true,
+              "editEventId": "$5"
+            },
+            {
+              "eventId": "$3",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 3000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "cat.png",
+              "content": {
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "attachment": {
+                  "kind": "image",
+                  "mxcUrl": "mxc://example.org/cat",
+                  "filename": "cat.png",
+                  "mimetype": "image/png",
+                  "size": 1024,
+                  "width": 320,
+                  "height": 240
+                },
+                "raw": {
+                  "msgtype": "m.image",
+                  "body": "cat.png",
+                  "url": "mxc://example.org/cat",
+                  "filename": "cat.png",
+                  "info": { "mimetype": "image/png", "size": 1024, "w": 320, "h": 240 }
+                }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$4",
+              "roomId": "!room:example.org",
+              "sender": "@carol:example.org",
+              "timestamp": 4000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "answer",
+              "content": {
+                "msgtype": "m.text",
+                "body": "answer",
+                "raw": {
+                  "msgtype": "m.text",
+                  "body": "answer",
+                  "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } }
+                }
+              },
+              "status": "sent",
+              "replyTo": "$1"
+            },
+            {
+              "eventId": "$6",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 6000,
+              "eventType": "m.room.message",
+              "kind": "redacted",
+              "preview": "Message deleted",
+              "redactionEventId": "$redaction"
+            },
+            {
+              "eventId": "$7",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 7000,
+              "eventType": "m.room.encrypted",
+              "kind": "encrypted",
+              "preview": "Unable to decrypt message",
+              "content": {
+                "msgtype": "m.bad.encrypted",
+                "body": "** Unable to decrypt: DecryptionError: Fake decryption failure: MEGOLM_UNKNOWN_INBOUND_SESSION_ID **"
+              },
+              "failure": "missing-keys",
+              "failureCode": "MEGOLM_UNKNOWN_INBOUND_SESSION_ID"
+            },
+            {
+              "eventId": "$8",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 8000,
+              "eventType": "org.example.custom",
+              "kind": "unsupported",
+              "preview": "org.example.custom",
+              "content": { "custom": true }
+            },
+            {
+              "eventId": "$state",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 9000,
+              "eventType": "m.room.topic",
+              "kind": "state",
+              "stateKey": "",
+              "preview": "m.room.topic",
+              "content": { "topic": "Topic" },
+              "prevContent": { "topic": "Old topic" }
+            }
+          ],
+          "hasBackwardHistory": true,
+          "readUpTo": "$4",
+          "unreadStartIndex": 4
+        }
+      }
+    },
+    {
+      "id": "live-sync",
+      "op": "sync.applyFixture",
+      "args": [
+        {
+          "rooms": [
+            {
+              "roomId": "!room:example.org",
+              "membership": "join",
+              "messages": [
+                {
+                  "eventId": "$live",
+                  "sender": "@dave:example.org",
+                  "body": "live",
+                  "timestamp": 10000
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "timeline-after-live",
+      "op": "timeline.timeline",
+      "args": ["!room:example.org"],
+      "expect": {
+        "ok": true,
+        "value": {
+          "roomId": "!room:example.org",
+          "items": [
+            {
+              "eventId": "$1",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 1000,
+              "eventType": "m.room.message",
+              "reactions": [
+                {
+                  "key": "👍",
+                  "count": 2,
+                  "senders": ["@bob:example.org", "@carol:example.org"],
+                  "events": [
+                    { "eventId": "$r1", "sender": "@bob:example.org", "key": "👍" },
+                    { "eventId": "$r2", "sender": "@carol:example.org", "key": "👍" }
+                  ]
+                }
+              ],
+              "kind": "message",
+              "preview": "first",
+              "content": {
+                "msgtype": "m.text",
+                "body": "first",
+                "raw": { "msgtype": "m.text", "body": "first" }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$2",
+              "roomId": "!room:example.org",
+              "sender": "@bob:example.org",
+              "timestamp": 2000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "fixed",
+              "content": {
+                "msgtype": "m.text",
+                "body": "fixed",
+                "formattedBody": "<i>fixed</i>",
+                "format": "org.matrix.custom.html",
+                "raw": {
+                  "msgtype": "m.text",
+                  "body": "fixed",
+                  "formatted_body": "<i>fixed</i>",
+                  "format": "org.matrix.custom.html"
+                }
+              },
+              "status": "sent",
+              "edited": true,
+              "editEventId": "$5"
+            },
+            {
+              "eventId": "$3",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 3000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "cat.png",
+              "content": {
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "attachment": {
+                  "kind": "image",
+                  "mxcUrl": "mxc://example.org/cat",
+                  "filename": "cat.png",
+                  "mimetype": "image/png",
+                  "size": 1024,
+                  "width": 320,
+                  "height": 240
+                },
+                "raw": {
+                  "msgtype": "m.image",
+                  "body": "cat.png",
+                  "url": "mxc://example.org/cat",
+                  "filename": "cat.png",
+                  "info": { "mimetype": "image/png", "size": 1024, "w": 320, "h": 240 }
+                }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$4",
+              "roomId": "!room:example.org",
+              "sender": "@carol:example.org",
+              "timestamp": 4000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "answer",
+              "content": {
+                "msgtype": "m.text",
+                "body": "answer",
+                "raw": {
+                  "msgtype": "m.text",
+                  "body": "answer",
+                  "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } }
+                }
+              },
+              "status": "sent",
+              "replyTo": "$1"
+            },
+            {
+              "eventId": "$6",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 6000,
+              "eventType": "m.room.message",
+              "kind": "redacted",
+              "preview": "Message deleted",
+              "redactionEventId": "$redaction"
+            },
+            {
+              "eventId": "$7",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 7000,
+              "eventType": "m.room.encrypted",
+              "kind": "encrypted",
+              "preview": "Unable to decrypt message",
+              "content": {
+                "msgtype": "m.bad.encrypted",
+                "body": "** Unable to decrypt: DecryptionError: Fake decryption failure: MEGOLM_UNKNOWN_INBOUND_SESSION_ID **"
+              },
+              "failure": "missing-keys",
+              "failureCode": "MEGOLM_UNKNOWN_INBOUND_SESSION_ID"
+            },
+            {
+              "eventId": "$8",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 8000,
+              "eventType": "org.example.custom",
+              "kind": "unsupported",
+              "preview": "org.example.custom",
+              "content": { "custom": true }
+            },
+            {
+              "eventId": "$state",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 9000,
+              "eventType": "m.room.topic",
+              "kind": "state",
+              "stateKey": "",
+              "preview": "m.room.topic",
+              "content": { "topic": "Topic" },
+              "prevContent": { "topic": "Old topic" }
+            },
+            {
+              "eventId": "$live",
+              "roomId": "!room:example.org",
+              "sender": "@dave:example.org",
+              "timestamp": 10000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "live",
+              "content": {
+                "msgtype": "m.text",
+                "body": "live",
+                "raw": { "msgtype": "m.text", "body": "live" }
+              },
+              "status": "sent"
+            }
+          ],
+          "hasBackwardHistory": true,
+          "readUpTo": "$4",
+          "unreadStartIndex": 4
+        }
+      }
+    },
+    {
+      "id": "paginate-backward",
+      "op": "timeline.paginateBackward",
+      "args": ["!room:example.org", 10],
+      "expect": { "ok": true }
+    },
+    {
+      "id": "timeline-final",
+      "op": "timeline.timeline",
+      "args": ["!room:example.org"],
+      "expect": {
+        "ok": true,
+        "value": {
+          "roomId": "!room:example.org",
+          "items": [
+            {
+              "eventId": "$old",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 500,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "older",
+              "content": {
+                "msgtype": "m.text",
+                "body": "older",
+                "raw": { "msgtype": "m.text", "body": "older" }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$1",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 1000,
+              "eventType": "m.room.message",
+              "reactions": [
+                {
+                  "key": "👍",
+                  "count": 2,
+                  "senders": ["@bob:example.org", "@carol:example.org"],
+                  "events": [
+                    { "eventId": "$r1", "sender": "@bob:example.org", "key": "👍" },
+                    { "eventId": "$r2", "sender": "@carol:example.org", "key": "👍" }
+                  ]
+                }
+              ],
+              "kind": "message",
+              "preview": "first",
+              "content": {
+                "msgtype": "m.text",
+                "body": "first",
+                "raw": { "msgtype": "m.text", "body": "first" }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$2",
+              "roomId": "!room:example.org",
+              "sender": "@bob:example.org",
+              "timestamp": 2000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "fixed",
+              "content": {
+                "msgtype": "m.text",
+                "body": "fixed",
+                "formattedBody": "<i>fixed</i>",
+                "format": "org.matrix.custom.html",
+                "raw": {
+                  "msgtype": "m.text",
+                  "body": "fixed",
+                  "formatted_body": "<i>fixed</i>",
+                  "format": "org.matrix.custom.html"
+                }
+              },
+              "status": "sent",
+              "edited": true,
+              "editEventId": "$5"
+            },
+            {
+              "eventId": "$3",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 3000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "cat.png",
+              "content": {
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "attachment": {
+                  "kind": "image",
+                  "mxcUrl": "mxc://example.org/cat",
+                  "filename": "cat.png",
+                  "mimetype": "image/png",
+                  "size": 1024,
+                  "width": 320,
+                  "height": 240
+                },
+                "raw": {
+                  "msgtype": "m.image",
+                  "body": "cat.png",
+                  "url": "mxc://example.org/cat",
+                  "filename": "cat.png",
+                  "info": { "mimetype": "image/png", "size": 1024, "w": 320, "h": 240 }
+                }
+              },
+              "status": "sent"
+            },
+            {
+              "eventId": "$4",
+              "roomId": "!room:example.org",
+              "sender": "@carol:example.org",
+              "timestamp": 4000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "answer",
+              "content": {
+                "msgtype": "m.text",
+                "body": "answer",
+                "raw": {
+                  "msgtype": "m.text",
+                  "body": "answer",
+                  "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } }
+                }
+              },
+              "status": "sent",
+              "replyTo": "$1"
+            },
+            {
+              "eventId": "$6",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 6000,
+              "eventType": "m.room.message",
+              "kind": "redacted",
+              "preview": "Message deleted",
+              "redactionEventId": "$redaction"
+            },
+            {
+              "eventId": "$7",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 7000,
+              "eventType": "m.room.encrypted",
+              "kind": "encrypted",
+              "preview": "Unable to decrypt message",
+              "content": {
+                "msgtype": "m.bad.encrypted",
+                "body": "** Unable to decrypt: DecryptionError: Fake decryption failure: MEGOLM_UNKNOWN_INBOUND_SESSION_ID **"
+              },
+              "failure": "missing-keys",
+              "failureCode": "MEGOLM_UNKNOWN_INBOUND_SESSION_ID"
+            },
+            {
+              "eventId": "$8",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 8000,
+              "eventType": "org.example.custom",
+              "kind": "unsupported",
+              "preview": "org.example.custom",
+              "content": { "custom": true }
+            },
+            {
+              "eventId": "$state",
+              "roomId": "!room:example.org",
+              "sender": "@alice:example.org",
+              "timestamp": 9000,
+              "eventType": "m.room.topic",
+              "kind": "state",
+              "stateKey": "",
+              "preview": "m.room.topic",
+              "content": { "topic": "Topic" },
+              "prevContent": { "topic": "Old topic" }
+            },
+            {
+              "eventId": "$live",
+              "roomId": "!room:example.org",
+              "sender": "@dave:example.org",
+              "timestamp": 10000,
+              "eventType": "m.room.message",
+              "kind": "message",
+              "preview": "live",
+              "content": {
+                "msgtype": "m.text",
+                "body": "live",
+                "raw": { "msgtype": "m.text", "body": "live" }
+              },
+              "status": "sent"
+            }
+          ],
+          "hasBackwardHistory": false,
+          "readUpTo": "$4",
+          "unreadStartIndex": 5
+        }
+      }
+    }
+  ],
+  "snapshots": [
+    {
+      "id": "timeline-final",
+      "store": "timeline.timeline",
+      "args": ["!room:example.org"],
+      "expect": {
+        "roomId": "!room:example.org",
+        "items": [
+          {
+            "eventId": "$old",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 500,
+            "eventType": "m.room.message",
+            "kind": "message",
+            "preview": "older",
+            "content": {
+              "msgtype": "m.text",
+              "body": "older",
+              "raw": { "msgtype": "m.text", "body": "older" }
+            },
+            "status": "sent"
+          },
+          {
+            "eventId": "$1",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 1000,
+            "eventType": "m.room.message",
+            "reactions": [
+              {
+                "key": "👍",
+                "count": 2,
+                "senders": ["@bob:example.org", "@carol:example.org"],
+                "events": [
+                  { "eventId": "$r1", "sender": "@bob:example.org", "key": "👍" },
+                  { "eventId": "$r2", "sender": "@carol:example.org", "key": "👍" }
+                ]
+              }
+            ],
+            "kind": "message",
+            "preview": "first",
+            "content": {
+              "msgtype": "m.text",
+              "body": "first",
+              "raw": { "msgtype": "m.text", "body": "first" }
+            },
+            "status": "sent"
+          },
+          {
+            "eventId": "$2",
+            "roomId": "!room:example.org",
+            "sender": "@bob:example.org",
+            "timestamp": 2000,
+            "eventType": "m.room.message",
+            "kind": "message",
+            "preview": "fixed",
+            "content": {
+              "msgtype": "m.text",
+              "body": "fixed",
+              "formattedBody": "<i>fixed</i>",
+              "format": "org.matrix.custom.html",
+              "raw": {
+                "msgtype": "m.text",
+                "body": "fixed",
+                "formatted_body": "<i>fixed</i>",
+                "format": "org.matrix.custom.html"
+              }
+            },
+            "status": "sent",
+            "edited": true,
+            "editEventId": "$5"
+          },
+          {
+            "eventId": "$3",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 3000,
+            "eventType": "m.room.message",
+            "kind": "message",
+            "preview": "cat.png",
+            "content": {
+              "msgtype": "m.image",
+              "body": "cat.png",
+              "attachment": {
+                "kind": "image",
+                "mxcUrl": "mxc://example.org/cat",
+                "filename": "cat.png",
+                "mimetype": "image/png",
+                "size": 1024,
+                "width": 320,
+                "height": 240
+              },
+              "raw": {
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "url": "mxc://example.org/cat",
+                "filename": "cat.png",
+                "info": { "mimetype": "image/png", "size": 1024, "w": 320, "h": 240 }
+              }
+            },
+            "status": "sent"
+          },
+          {
+            "eventId": "$4",
+            "roomId": "!room:example.org",
+            "sender": "@carol:example.org",
+            "timestamp": 4000,
+            "eventType": "m.room.message",
+            "kind": "message",
+            "preview": "answer",
+            "content": {
+              "msgtype": "m.text",
+              "body": "answer",
+              "raw": {
+                "msgtype": "m.text",
+                "body": "answer",
+                "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } }
+              }
+            },
+            "status": "sent",
+            "replyTo": "$1"
+          },
+          {
+            "eventId": "$6",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 6000,
+            "eventType": "m.room.message",
+            "kind": "redacted",
+            "preview": "Message deleted",
+            "redactionEventId": "$redaction"
+          },
+          {
+            "eventId": "$7",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 7000,
+            "eventType": "m.room.encrypted",
+            "kind": "encrypted",
+            "preview": "Unable to decrypt message",
+            "content": {
+              "msgtype": "m.bad.encrypted",
+              "body": "** Unable to decrypt: DecryptionError: Fake decryption failure: MEGOLM_UNKNOWN_INBOUND_SESSION_ID **"
+            },
+            "failure": "missing-keys",
+            "failureCode": "MEGOLM_UNKNOWN_INBOUND_SESSION_ID"
+          },
+          {
+            "eventId": "$8",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 8000,
+            "eventType": "org.example.custom",
+            "kind": "unsupported",
+            "preview": "org.example.custom",
+            "content": { "custom": true }
+          },
+          {
+            "eventId": "$state",
+            "roomId": "!room:example.org",
+            "sender": "@alice:example.org",
+            "timestamp": 9000,
+            "eventType": "m.room.topic",
+            "kind": "state",
+            "stateKey": "",
+            "preview": "m.room.topic",
+            "content": { "topic": "Topic" },
+            "prevContent": { "topic": "Old topic" }
+          },
+          {
+            "eventId": "$live",
+            "roomId": "!room:example.org",
+            "sender": "@dave:example.org",
+            "timestamp": 10000,
+            "eventType": "m.room.message",
+            "kind": "message",
+            "preview": "live",
+            "content": {
+              "msgtype": "m.text",
+              "body": "live",
+              "raw": { "msgtype": "m.text", "body": "live" }
+            },
+            "status": "sent"
+          }
+        ],
+        "hasBackwardHistory": false,
+        "readUpTo": "$4",
+        "unreadStartIndex": 5
+      }
+    }
+  ]
+}
