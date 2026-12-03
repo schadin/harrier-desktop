@@ -9,7 +9,10 @@ import type {
 export type {
   DecryptionFailureCode,
   DecryptionFailureReason,
+  IdentityProviderView,
   JsonValue,
+  LoginFlowView,
+  LoginFlowsView,
   LoginResponseView,
   Membership,
   MessageAttachmentKind,
@@ -114,22 +117,6 @@ export type TimelineRangeQuery =
 export type TimelineRangePage = {
   readonly events: readonly TimelineRangeEventView[];
   readonly nextToken?: string;
-};
-
-export type IdentityProviderView = {
-  readonly id?: string;
-  readonly name?: string;
-  readonly icon?: string;
-  readonly brand?: string;
-};
-
-export type LoginFlowView = {
-  readonly type: string;
-  readonly identity_providers?: readonly IdentityProviderView[];
-};
-
-export type LoginFlowsView = {
-  readonly flows: readonly LoginFlowView[];
 };
 
 export type LoginRequestView = {
