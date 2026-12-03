@@ -24,6 +24,8 @@ import { useRoomCreators } from '../../hooks/useRoomCreators';
 import { useIsDirectRoom, useRequiredCoreRoomFromContext, useRoomId } from '../../hooks/useRoom';
 import { messageInputFocusAtom } from '../../state/messageInputFocus';
 import { searchModalAtom } from '../../state/searchModal';
+import { useCore } from '../../hooks/useCore';
+import { canWrite } from '../../utils/readOnlyCapabilities';
 
 const FN_KEYS_REGEX = /^F\d+$/;
 
@@ -81,6 +83,8 @@ export function RoomView({ eventId }: { eventId?: string }) {
   const roomId = useRoomId();
   useRequiredCoreRoomFromContext();
   const editor = useEditor();
+  const core = useCore();
+  const readOnly = !canWrite(core.capabilities, 'message');
 
   const session = useCoreSession();
 
@@ -158,7 +162,7 @@ export function RoomView({ eventId }: { eventId?: string }) {
             />
           ) : (
             <>
-              {canMessage && (
+              {canMessage && !readOnly && (
                 <RoomInput
                   editor={editor}
                   roomId={roomId}
@@ -173,6 +177,17 @@ export function RoomView({ eventId }: { eventId?: string }) {
                   justifyContent="Center"
                 >
                   <Text align="Center">You do not have permission to post in this room</Text>
+                </RoomInputPlaceholder>
+              )}
+              {canMessage && readOnly && (
+                <RoomInputPlaceholder
+                  style={{ padding: config.space.S200 }}
+                  alignItems="Center"
+                  justifyContent="Center"
+                >
+                  <Text align="Center">
+                    Read-only mode: sending messages is disabled in this client
+                  </Text>
                 </RoomInputPlaceholder>
               )}
             </>

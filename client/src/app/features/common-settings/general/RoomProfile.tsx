@@ -37,6 +37,7 @@ import { useFilePicker } from '../../../hooks/useFilePicker';
 import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
 import { useAlive } from '../../../hooks/useAlive';
 import { RoomPermissionsAPI } from '../../../hooks/useRoomPermissions';
+import { canWrite } from '../../../utils/readOnlyCapabilities';
 
 type RoomProfileEditProps = {
   canEditAvatar: boolean;
@@ -58,6 +59,7 @@ export function RoomProfileEdit({
 }: RoomProfileEditProps) {
   const room = useRequiredCoreRoomFromContext();
   const core = useCore();
+  const readOnly = !canWrite(core.capabilities, 'room-settings');
   const alive = useAlive();
   const useAuthentication = useMediaAuthentication();
   const { joinRule } = useCoreRoomMeta(room.roomId);
@@ -152,7 +154,7 @@ export function RoomProfileEdit({
                 variant="Secondary"
                 fill="Soft"
                 radii="300"
-                disabled={!canEditAvatar || submitting}
+                disabled={!canEditAvatar || submitting || readOnly}
                 onClick={() => pickFile('image/*')}
               >
                 <Text size="B300">Upload</Text>
@@ -164,7 +166,7 @@ export function RoomProfileEdit({
                   variant="Success"
                   fill="None"
                   radii="300"
-                  disabled={!canEditAvatar || submitting}
+                  disabled={!canEditAvatar || submitting || readOnly}
                   onClick={() => setRoomAvatar(avatar)}
                 >
                   <Text size="B300">Reset</Text>
@@ -177,7 +179,7 @@ export function RoomProfileEdit({
                   variant="Critical"
                   fill="None"
                   radii="300"
-                  disabled={!canEditAvatar || submitting}
+                  disabled={!canEditAvatar || submitting || readOnly}
                   onClick={() => setRoomAvatar(undefined)}
                 >
                   <Text size="B300">Remove</Text>
@@ -211,7 +213,7 @@ export function RoomProfileEdit({
           defaultValue={name}
           variant="Secondary"
           radii="300"
-          readOnly={!canEditName || submitting}
+          readOnly={!canEditName || submitting || readOnly}
         />
       </Box>
       <Box direction="Inherit" gap="100">
@@ -221,7 +223,7 @@ export function RoomProfileEdit({
           defaultValue={topic}
           variant="Secondary"
           radii="300"
-          readOnly={!canEditTopic || submitting}
+          readOnly={!canEditTopic || submitting || readOnly}
         />
       </Box>
       {submitState.status === AsyncStatus.Error && (
@@ -235,7 +237,7 @@ export function RoomProfileEdit({
           variant="Success"
           size="300"
           radii="300"
-          disabled={uploadingAvatar || submitting}
+          disabled={uploadingAvatar || submitting || readOnly}
           before={submitting && <Spinner size="100" variant="Success" fill="Solid" />}
         >
           <Text size="B300">Save</Text>

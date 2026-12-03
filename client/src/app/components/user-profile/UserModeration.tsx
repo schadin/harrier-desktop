@@ -11,6 +11,7 @@ import { useSetting } from '../../state/hooks/settings';
 import { settingsAtom } from '../../state/settings';
 import { timeDayMonYear, timeHourMinute } from '../../utils/time';
 import { unwrapCoreResult } from '../../utils/coreRoomActions';
+import { canWrite } from '../../utils/readOnlyCapabilities';
 
 type UserKickAlertProps = {
   reason?: string;
@@ -247,10 +248,12 @@ export function UserModeration({ userId, canKick, canBan, canInvite }: UserModer
     }, [core, roomId, userId, getReason])
   );
 
+  const readOnly = !canWrite(core.capabilities, 'moderation');
   const disabled =
     kickState.status === AsyncStatus.Loading ||
     banState.status === AsyncStatus.Loading ||
-    inviteState.status === AsyncStatus.Loading;
+    inviteState.status === AsyncStatus.Loading ||
+    readOnly;
 
   if (!canBan && !canKick && !canInvite) return null;
 

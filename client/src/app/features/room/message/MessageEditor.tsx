@@ -57,6 +57,7 @@ import { useCoreSession } from '../../../hooks/useCoreSession';
 import { getMentionContent, trimReplyFromFormattedBody } from '../../../utils/room';
 import { mobileOrTablet } from '../../../utils/user-agent';
 import { useComposingCheck } from '../../../hooks/useComposingCheck';
+import { canWrite } from '../../../utils/readOnlyCapabilities';
 
 type ImagePackRooms = ComponentProps<typeof EmojiBoard>['imagePackRooms'];
 
@@ -232,6 +233,8 @@ export const MessageEditor = as<'div', MessageEditorProps>(
         onCancel();
       }
     }, [saveState, onCancel]);
+
+    if (!canWrite(core.capabilities, 'edit')) return null;
 
     return (
       <div {...props} ref={ref}>
