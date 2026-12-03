@@ -12,9 +12,10 @@ use specta_typescript::Typescript;
 use crate::error::CoreError;
 use crate::json::JsonValue;
 use crate::views::{
-    LoginResponseView, MessageAttachmentKind, MessageAttachmentView, MessageContentView,
-    ReactionCountView, ReactionEventView, RoomSummaryView, RoomView, ServerDiscoveryView,
-    SessionView, SyncView, TimelineItem, TimelineRelationView, TimelineView,
+    IdentityProviderView, LoginFlowView, LoginFlowsView, LoginResponseView, MessageAttachmentKind,
+    MessageAttachmentView, MessageContentView, ReactionCountView, ReactionEventView, RoomSummaryView,
+    RoomView, ServerDiscoveryView, SessionView, SyncView, TimelineItem, TimelineRelationView,
+    TimelineView,
 };
 
 /// Заголовок generated-файла. Текст постоянный, чтобы генерация была детерминированной.
@@ -112,6 +113,9 @@ pub fn generate_typescript() -> Result<String, String> {
         .register::<JsonValue>()
         .register::<SessionView>()
         .register::<LoginResponseView>()
+        .register::<LoginFlowsView>()
+        .register::<LoginFlowView>()
+        .register::<IdentityProviderView>()
         .register::<ServerDiscoveryView>()
         .register::<SyncView>()
         .register::<RoomSummaryView>()

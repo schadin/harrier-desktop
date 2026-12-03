@@ -82,6 +82,18 @@ export type HomeserverInfo = {
 	base_url: string,
 };
 
+/**  Провайдер идентификации для входа SSO. */
+export type IdentityProviderView = {
+	/**  Идентификатор провайдера. */
+	id?: string,
+	/**  Имя провайдера. */
+	name?: string,
+	/**  Иконка провайдера. */
+	icon?: string,
+	/**  Бренд провайдера. */
+	brand?: string,
+};
+
 /**  Рекурсивное значение JSON. */
 export type JsonValue = 
 /**  Значение `null`. */
@@ -96,6 +108,20 @@ string |
 JsonValue[] | 
 /**  Объект с произвольными ключами. */
 { [key in string]: JsonValue };
+
+/**  Способ входа, который объявил сервер. */
+export type LoginFlowView = {
+	/**  Тип входа, например `m.login.password`. */
+	type: string,
+	/**  Провайдеры идентификации для входа SSO. */
+	identity_providers?: IdentityProviderView[],
+};
+
+/**  Список способов входа сервера. */
+export type LoginFlowsView = {
+	/**  Способы входа. */
+	flows: LoginFlowView[],
+};
 
 /**  Ответ на успешный вход. */
 export type LoginResponseView = {

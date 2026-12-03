@@ -68,6 +68,43 @@ pub struct LoginResponseView {
     pub user_id: UserId,
 }
 
+/// Провайдер идентификации для входа SSO.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityProviderView {
+    /// Идентификатор провайдера.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Имя провайдера.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Иконка провайдера.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Бренд провайдера.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+}
+
+/// Способ входа, который объявил сервер.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct LoginFlowView {
+    /// Тип входа, например `m.login.password`.
+    #[serde(rename = "type")]
+    pub flow_type: String,
+    /// Провайдеры идентификации для входа SSO.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_providers: Option<Vec<IdentityProviderView>>,
+}
+
+/// Список способов входа сервера.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginFlowsView {
+    /// Способы входа.
+    pub flows: Vec<LoginFlowView>,
+}
+
 /// Описание homeserver из discovery.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct HomeserverInfo {
