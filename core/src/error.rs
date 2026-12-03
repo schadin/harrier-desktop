@@ -105,16 +105,35 @@ impl CoreError {
 impl From<matrix_sdk::Error> for CoreError {
     fn from(error: matrix_sdk::Error) -> Self {
         match &error {
-            matrix_sdk::Error::Http(http) => match http.as_client_api_error() {
-                Some(api) => {
-                    let mut mapped =
-                        Self::from_http_status(api.status_code.as_u16(), api.to_string());
-                    mapped.errcode = api.error_kind().map(|kind| kind.errcode().to_string());
-                    mapped
-                }
-                None => Self::new(CoreErrorCode::Network, error.to_string()),
-            },
+            matrix_sdk::Error::Http(http) => map_http_error(http.as_ref()),
             _ => Self::new(CoreErrorCode::Unknown, error.to_string()),
         }
     }
+}
+
+impl From<matrix_sdk::HttpError> for CoreError {
+    fn from(error: matrix_sdk::HttpError) -> Self {
+        map_http_error(&error)
+    }
+}
+
+/// Преобразует HTTP-ошибку SDK в `CoreError`.
+fn map_http_error(error: &matrix_sdk::HttpError) -> CoreError {
+    let Some(api) = error.as_client_api_error() else {
+        return CoreError::new(CoreErrorCode::Network, error.to_string());
+    };
+
+    let mut mapped = CoreError::from_http_status(api.status_code.as_u16(), api.to_string());
+
+    if let Some(kind) = api.error_kind() {
+        mapped.errcode = Some(kind.errcode().to_string());
+
+        if let matrix_sdk::ruma::api::error::ErrorKind::LimitExceeded(data) = kind {
+            if let Some(matrix_sdk::ruma::api::error::RetryAfter::Delay(delay)) = data.retry_after {
+                mapped.retry_after_ms = Some(delay.as_millis().min(u128::from(u64::MAX)) as u64);
+            }
+        }
+    }
+
+    mapped
 }

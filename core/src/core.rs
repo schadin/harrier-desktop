@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use crate::error::CoreError;
+use tokio::task::JoinHandle;
+
+use crate::error::{CoreError, CoreErrorCode};
 use crate::session::SessionManager;
 use crate::snapshot::SnapshotStore;
 use crate::sync::SyncController;
@@ -13,6 +15,7 @@ use crate::views::{
     LoginFlowsView, LoginResponseView, RoomSummaryView, RoomView, ServerDiscoveryView, SessionView,
     SyncView, TimelineView,
 };
+
 /// Возможности ядра для UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoreCapabilities {
@@ -110,22 +113,22 @@ impl HarrierCore {
 
     /// Запускает sync.
     pub async fn start(&self) -> Result<(), CoreError> {
-        self.inner.sync.start(&self.inner.sync_view).await
+        join(spawn_start(Arc::clone(&self.inner))).await
     }
 
     /// Останавливает sync и отменяет задачи.
     pub async fn stop(&self) -> Result<(), CoreError> {
-        self.inner.sync.stop().await
+        join(spawn_stop(Arc::clone(&self.inner))).await
     }
 
     /// Повторяет sync после ошибки.
     pub async fn retry_sync(&self) -> Result<(), CoreError> {
-        self.inner.sync.retry().await
+        join(spawn_start(Arc::clone(&self.inner))).await
     }
 
     /// Завершает сессию и отменяет задачи.
     pub async fn logout(&self) -> Result<(), CoreError> {
-        self.inner.session.logout().await
+        join(spawn_logout(Arc::clone(&self.inner))).await
     }
 
     /// Возвращает хранилище состояния sync.
@@ -165,7 +168,45 @@ impl HarrierCore {
 
     /// Отменяет задачи ядра.
     pub fn shutdown(&self) {
-        self.inner.sync.shutdown();
+        self.inner.sync.shutdown(&self.inner.sync_view);
+    }
+}
+
+/// Запускает задачу старта sync.
+fn spawn_start(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
+    tokio::spawn(async move {
+        inner
+            .sync
+            .start(inner.session.client(), &inner.sync_view)
+            .await
+    })
+}
+
+/// Запускает задачу остановки sync.
+fn spawn_stop(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
+    tokio::spawn(async move { inner.sync.stop(&inner.sync_view).await })
+}
+
+/// Запускает задачу выхода из сессии.
+fn spawn_logout(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
+    tokio::spawn(async move {
+        let logout = inner.session.logout().await;
+        let stopped = inner.sync.stop(&inner.sync_view).await;
+
+        logout?;
+
+        stopped
+    })
+}
+
+/// Ожидает задачу ядра и преобразует её сбой.
+async fn join<T>(handle: JoinHandle<Result<T, CoreError>>) -> Result<T, CoreError> {
+    match handle.await {
+        Ok(result) => result,
+        Err(error) => Err(CoreError::new(
+            CoreErrorCode::Unknown,
+            format!("задача ядра завершилась ошибкой: {error}"),
+        )),
     }
 }
 
@@ -178,7 +219,7 @@ impl Default for HarrierCore {
 impl Drop for HarrierCore {
     fn drop(&mut self) {
         if Arc::strong_count(&self.inner) == 1 {
-            self.inner.sync.shutdown();
+            self.inner.sync.shutdown(&self.inner.sync_view);
         }
     }
 }

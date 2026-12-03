@@ -57,7 +57,6 @@ pub struct IdentityProviderView {
 
 /// Способ входа, который объявил сервер.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
 pub struct LoginFlowView {
     /// Тип входа, например `m.login.password`.
     #[serde(rename = "type")]

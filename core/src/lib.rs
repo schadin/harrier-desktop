@@ -1,6 +1,8 @@
 //! Ядро Harrier: DTO, ошибки и доступ к Matrix без Tauri и React.
 
 #![forbid(unsafe_code)]
+// Большие future matrix-sdk требуют большего предела рекурсии.
+#![recursion_limit = "256"]
 
 pub mod core;
 pub mod error;
