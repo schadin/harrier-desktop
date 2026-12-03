@@ -1,5 +1,12 @@
-import type { AuthOperations, CoreResult, HarrierCore, LoginRequestView } from '@harrier/core';
-import type { CoreContractHarness } from '../harness';
+import {
+  toCoreError,
+  type AuthOperations,
+  type CoreResult,
+  type HarrierCore,
+  type LoginRequestView,
+  type RoomId,
+} from '@harrier/core';
+import type { CoreContractHarness, SyncFixture } from '../harness';
 import type {
   ProfileDocument,
   ProfileOperation,
@@ -13,6 +20,15 @@ import type {
 export type ProfileHarness = CoreContractHarness & {
   readonly authOperations: AuthOperations;
   installProfileTransport?(stubs: readonly ProfileTransportStub[]): void | Promise<void>;
+};
+
+/**
+ * Контекст исполнения документа: auth, активное ядро и harness фикстур.
+ */
+type ProfileExecution = {
+  readonly auth: AuthOperations;
+  readonly core: HarrierCore;
+  readonly harness: CoreContractHarness;
 };
 
 export type ProfileRunErrorCode =
@@ -166,40 +182,50 @@ export function formatJsonDiff(expected: unknown, actual: unknown): string {
   return lines.length === 0 ? 'значения совпадают' : lines.join('\n');
 }
 
-function unimplementedOperation(operation: ProfileOperation): never {
-  throw new ProfileRunError(
-    'unimplemented',
-    operation.id,
-    `операция ${operation.op} пока не реализована в runner профиля`
+function roomIdArgument(operation: ProfileOperation): RoomId {
+  return operation.args[0] as RoomId;
+}
+
+async function readRoomsAll(execution: ProfileExecution): Promise<CoreResult<unknown>> {
+  return { ok: true, value: execution.core.rooms.all.getSnapshot().value };
+}
+
+async function readRoom(
+  execution: ProfileExecution,
+  operation: ProfileOperation
+): Promise<CoreResult<unknown>> {
+  const snapshot = execution.core.rooms.room(roomIdArgument(operation));
+  return { ok: true, value: snapshot.getSnapshot().value };
+}
+
+async function readTimeline(
+  execution: ProfileExecution,
+  operation: ProfileOperation
+): Promise<CoreResult<unknown>> {
+  const snapshot = execution.core.timeline.timeline(roomIdArgument(operation));
+  return { ok: true, value: snapshot.getSnapshot().value };
+}
+
+async function paginateTimeline(
+  execution: ProfileExecution,
+  operation: ProfileOperation
+): Promise<CoreResult<unknown>> {
+  return execution.core.timeline.paginateBackward(
+    roomIdArgument(operation),
+    operation.args[1] as number
   );
 }
 
-function unimplementedSnapshot(snapshot: ProfileSnapshotExpectation): never {
-  throw new ProfileRunError(
-    'unimplemented',
-    snapshot.id ?? snapshot.store,
-    `хранилище snapshot ${snapshot.store} пока не реализовано в runner профиля`
-  );
-}
-
-async function readRoomsAll(operation: ProfileOperation): Promise<CoreResult<unknown>> {
-  return unimplementedOperation(operation);
-}
-
-async function readRoom(operation: ProfileOperation): Promise<CoreResult<unknown>> {
-  return unimplementedOperation(operation);
-}
-
-async function readTimeline(operation: ProfileOperation): Promise<CoreResult<unknown>> {
-  return unimplementedOperation(operation);
-}
-
-async function paginateTimeline(operation: ProfileOperation): Promise<CoreResult<unknown>> {
-  return unimplementedOperation(operation);
-}
-
-async function applyFixtureOperation(operation: ProfileOperation): Promise<CoreResult<unknown>> {
-  return unimplementedOperation(operation);
+async function applyFixtureOperation(
+  execution: ProfileExecution,
+  operation: ProfileOperation
+): Promise<CoreResult<unknown>> {
+  try {
+    await execution.harness.applySyncFixture(operation.args[0] as SyncFixture);
+    return { ok: true, value: undefined };
+  } catch (error) {
+    return { ok: false, error: toCoreError(error) };
+  }
 }
 
 function snapshotStore(core: HarrierCore, snapshot: ProfileSnapshotExpectation): unknown {
@@ -213,10 +239,13 @@ function snapshotStore(core: HarrierCore, snapshot: ProfileSnapshotExpectation):
     case 'auth.authMetadata':
       return core.auth.authMetadata.getSnapshot().value;
     case 'rooms.all':
+      return core.rooms.all.getSnapshot().value;
     case 'rooms.list':
+      return core.rooms.list.getSnapshot().value;
     case 'rooms.room':
+      return core.rooms.room(snapshot.args?.[0] as RoomId).getSnapshot().value;
     case 'timeline.timeline':
-      return unimplementedSnapshot(snapshot);
+      return core.timeline.timeline(snapshot.args?.[0] as RoomId).getSnapshot().value;
     default:
       throw new Error(`Неизвестное хранилище snapshot: ${String(snapshot.store)}`);
   }
@@ -238,26 +267,29 @@ function assertSnapshot(core: HarrierCore, snapshot: ProfileSnapshotExpectation)
 }
 
 async function executeOperation(
-  auth: AuthOperations,
+  execution: ProfileExecution,
   operation: ProfileOperation
 ): Promise<CoreResult<unknown>> {
   switch (operation.op) {
     case 'auth.discover':
-      return auth.discover(operation.args[0] as string);
+      return execution.auth.discover(operation.args[0] as string);
     case 'auth.login':
-      return auth.login(operation.args[0] as string, operation.args[1] as LoginRequestView);
+      return execution.auth.login(
+        operation.args[0] as string,
+        operation.args[1] as LoginRequestView
+      );
     case 'auth.loginFlows':
-      return auth.loginFlows(operation.args[0] as string);
+      return execution.auth.loginFlows(operation.args[0] as string);
     case 'rooms.all':
-      return readRoomsAll(operation);
+      return readRoomsAll(execution);
     case 'rooms.room':
-      return readRoom(operation);
+      return readRoom(execution, operation);
     case 'timeline.timeline':
-      return readTimeline(operation);
+      return readTimeline(execution, operation);
     case 'timeline.paginateBackward':
-      return paginateTimeline(operation);
+      return paginateTimeline(execution, operation);
     case 'sync.applyFixture':
-      return applyFixtureOperation(operation);
+      return applyFixtureOperation(execution, operation);
     default:
       throw new Error(`Неизвестная операция: ${String(operation.op)}`);
   }
@@ -268,10 +300,13 @@ function errorMessage(value: unknown): string {
   return String(value);
 }
 
-async function runOperation(auth: AuthOperations, operation: ProfileOperation): Promise<void> {
+async function runOperation(
+  execution: ProfileExecution,
+  operation: ProfileOperation
+): Promise<void> {
   let result: CoreResult<unknown>;
   try {
-    result = await executeOperation(auth, operation);
+    result = await executeOperation(execution, operation);
   } catch (error) {
     if (error instanceof ProfileRunError && error.code === 'unimplemented') throw error;
     throw new ProfileRunError(
@@ -353,8 +388,9 @@ export async function runProfileDocument(
     if (doc.fixture !== undefined) {
       await harness.applySyncFixture(doc.fixture);
     }
+    const execution: ProfileExecution = { auth: harness.authOperations, core, harness };
     await doc.operations.reduce<Promise<void>>(
-      (chain, operation) => chain.then(() => runOperation(harness.authOperations, operation)),
+      (chain, operation) => chain.then(() => runOperation(execution, operation)),
       Promise.resolve()
     );
     await (doc.snapshots ?? []).reduce<Promise<void>>(
