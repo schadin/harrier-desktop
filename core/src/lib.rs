@@ -8,6 +8,7 @@ pub mod core;
 pub mod error;
 pub mod exports;
 pub mod json;
+pub mod rooms;
 pub mod session;
 pub mod snapshot;
 pub mod sync;

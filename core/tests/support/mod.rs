@@ -2,15 +2,17 @@
 
 #![allow(dead_code)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use harrier_core::{
-    HarrierCore, LoginResponseView, Snapshot, SnapshotStore, Subscription, SyncPhase, SyncView,
+    HarrierCore, LoginResponseView, RoomSummaryView, Snapshot, SnapshotStore, Subscription,
+    SyncPhase, SyncView,
 };
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 /// Идентификатор пользователя в ответах mock-сервера.
 pub const USER_ID: &str = "@alice:example.org";
@@ -54,6 +56,18 @@ pub async fn mount_versions(server: &MockServer) {
             "unstable_features": {
                 "org.matrix.simplified_msc3575": true,
             },
+        })))
+        .mount(server)
+        .await;
+}
+
+/// Отвечает на проверку версий без поддержки sliding sync.
+pub async fn mount_versions_without_sliding_sync(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(VERSIONS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "versions": ["v1.10", "v1.11"],
+            "unstable_features": {},
         })))
         .mount(server)
         .await;
@@ -255,4 +269,280 @@ pub async fn expect_phase_timeout(
 /// Пауза, чтобы увидеть отсутствие новых запросов и событий.
 pub async fn settle() {
     tokio::time::sleep(Duration::from_millis(700)).await;
+}
+
+/// Комната с membership `join` в исходной фикстуре.
+pub const JOINED_ROOM: &str = "!joined:example.org";
+/// Комната с membership `invite` в исходной фикстуре.
+pub const INVITED_ROOM: &str = "!invited:example.org";
+/// Комната с membership `leave` в исходной фикстуре.
+pub const LEFT_ROOM: &str = "!left:example.org";
+/// Личный диалог из канала `m.direct`.
+pub const DIRECT_ROOM: &str = "!dm:example.org";
+/// Пространство из `m.room.create` с типом `m.space`.
+pub const SPACE_ROOM: &str = "!space:example.org";
+/// Комната без событий и без времени активности.
+pub const EMPTY_ROOM: &str = "!empty:example.org";
+/// Дочерняя комната пространства.
+pub const CHILD_ROOM: &str = "!child:example.org";
+/// Второй участник комнат фикстуры.
+pub const BOB: &str = "@bob:example.org";
+/// Метка времени события в фикстуре.
+pub const ACTIVITY_TS: i64 = 1_700_000_000_000;
+
+/// Полное событие состояния для поля `required_state`.
+pub fn state_event(
+    event_id: &str,
+    event_type: &str,
+    state_key: &str,
+    sender: &str,
+    content: Value,
+) -> Value {
+    json!({
+        "content": content,
+        "event_id": event_id,
+        "origin_server_ts": ACTIVITY_TS,
+        "sender": sender,
+        "state_key": state_key,
+        "type": event_type,
+    })
+}
+
+/// Событие состояния для поля `invite_state` без полной истории.
+pub fn stripped_event(event_type: &str, state_key: &str, sender: &str, content: Value) -> Value {
+    json!({
+        "content": content,
+        "sender": sender,
+        "state_key": state_key,
+        "type": event_type,
+    })
+}
+
+/// Событие таймлайна с заданной меткой времени.
+pub fn timeline_event(event_id: &str, sender: &str, origin_server_ts: i64) -> Value {
+    json!({
+        "content": { "body": "Привет", "msgtype": "m.text" },
+        "event_id": event_id,
+        "origin_server_ts": origin_server_ts,
+        "sender": sender,
+        "type": "m.room.message",
+    })
+}
+
+/// Ответ sliding sync с комнатами и позицией из аргументов.
+pub fn rooms_response(pos: &str, rooms: Value, account_data: Value) -> Value {
+    json!({
+        "pos": pos,
+        "lists": {
+            "all_rooms": { "count": 6 },
+        },
+        "rooms": rooms,
+        "extensions": {
+            "account_data": { "global": account_data },
+        },
+    })
+}
+
+/// Комнаты исходной фикстуры sliding sync.
+pub fn initial_rooms() -> Value {
+    json!({
+        JOINED_ROOM: {
+            "initial": true,
+            "bump_stamp": 6,
+            "is_dm": false,
+            "joined_count": 2,
+            "notification_count": 3,
+            "highlight_count": 1,
+            "required_state": [
+                state_event("$joined-name", "m.room.name", "", USER_ID, json!({ "name": "General" })),
+                state_event("$joined-create", "m.room.create", "", USER_ID, json!({
+                    "type": "org.matrix.msc3417.call",
+                    "room_version": "10",
+                })),
+                state_event("$joined-topic", "m.room.topic", "", USER_ID, json!({
+                    "topic": "Discuss Harrier",
+                })),
+                state_event("$joined-join-rules", "m.room.join_rules", "", USER_ID, json!({
+                    "join_rule": "public",
+                })),
+                state_event("$joined-encryption", "m.room.encryption", "", USER_ID, json!({
+                    "algorithm": "m.megolm.v1.aes-sha2",
+                })),
+                state_event("$joined-alice", "m.room.member", USER_ID, USER_ID, json!({
+                    "membership": "join",
+                })),
+                state_event("$joined-bob", "m.room.member", BOB, BOB, json!({
+                    "membership": "join",
+                })),
+            ],
+        },
+        INVITED_ROOM: {
+            "initial": true,
+            "bump_stamp": 5,
+            "invite_state": [
+                stripped_event("m.room.member", USER_ID, BOB, json!({ "membership": "invite" })),
+                stripped_event("m.room.name", "", BOB, json!({ "name": "Invited" })),
+            ],
+        },
+        LEFT_ROOM: {
+            "initial": true,
+            "bump_stamp": 4,
+            "required_state": [
+                state_event("$left-name", "m.room.name", "", USER_ID, json!({ "name": "Left" })),
+                state_event("$left-member", "m.room.member", USER_ID, USER_ID, json!({
+                    "membership": "leave",
+                })),
+            ],
+        },
+        DIRECT_ROOM: {
+            "initial": true,
+            "bump_stamp": 3,
+            "is_dm": true,
+            "required_state": [
+                state_event("$dm-name", "m.room.name", "", USER_ID, json!({ "name": "Alice" })),
+            ],
+        },
+        SPACE_ROOM: {
+            "initial": true,
+            "bump_stamp": 2,
+            "required_state": [
+                state_event("$space-name", "m.room.name", "", USER_ID, json!({ "name": "Team" })),
+                state_event("$space-create", "m.room.create", "", USER_ID, json!({
+                    "type": "m.space",
+                    "room_version": "12",
+                })),
+                state_event("$space-child", "m.space.child", CHILD_ROOM, USER_ID, json!({
+                    "via": ["example.org"],
+                })),
+            ],
+        },
+        EMPTY_ROOM: {
+            "initial": true,
+            "bump_stamp": 1,
+            "required_state": [
+                state_event("$empty-name", "m.room.name", "", USER_ID, json!({ "name": "Empty" })),
+            ],
+        },
+    })
+}
+
+/// Глобальные account data исходной фикстуры.
+pub fn initial_account_data() -> Value {
+    json!([
+        { "type": "m.direct", "content": { BOB: [DIRECT_ROOM] } },
+        {
+            "type": "m.push_rules",
+            "content": {
+                "global": {
+                    "override": [
+                        { "rule_id": JOINED_ROOM, "actions": ["dont_notify"] },
+                    ],
+                },
+            },
+        },
+    ])
+}
+
+/// Ответ повторного sync с новым именем и членством.
+pub fn incremental_rooms() -> Value {
+    json!({
+        JOINED_ROOM: {
+            "bump_stamp": 7,
+            "required_state": [
+                state_event("$joined-renamed", "m.room.name", "", USER_ID, json!({
+                    "name": "Renamed",
+                })),
+            ],
+        },
+        INVITED_ROOM: {
+            "bump_stamp": 8,
+            "required_state": [
+                state_event("$invited-name", "m.room.name", "", USER_ID, json!({
+                    "name": "Invited",
+                })),
+                state_event("$invited-join", "m.room.member", USER_ID, USER_ID, json!({
+                    "membership": "join",
+                })),
+            ],
+        },
+    })
+}
+
+/// Поднимает mock-сервер с комнатами и вторым ответом sync.
+pub async fn rooms_server() -> MockServer {
+    let server = start_server().await;
+    mount_versions(&server).await;
+    mount_login_ok(&server).await;
+
+    let requests = Arc::new(AtomicUsize::new(0));
+
+    Mock::given(method("POST"))
+        .and(path(SLIDING_SYNC_PATH))
+        .respond_with(move |request: &Request| {
+            let body = body_json(request);
+            if body.get("conn_id").and_then(Value::as_str) == Some("encrypted-rooms") {
+                return ResponseTemplate::new(200).set_body_json(rooms_response(
+                    "encrypted-1",
+                    json!({}),
+                    json!([]),
+                ));
+            }
+
+            let count = requests.fetch_add(1, Ordering::SeqCst);
+            if count == 0 {
+                ResponseTemplate::new(200).set_body_json(rooms_response(
+                    "1",
+                    initial_rooms(),
+                    initial_account_data(),
+                ))
+            } else {
+                ResponseTemplate::new(200)
+                    .set_body_json(rooms_response("2", incremental_rooms(), json!([])))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    server
+}
+
+/// Выполняет вход, запускает sync и ждёт фазу `prepared`.
+pub async fn login_and_start(core: &HarrierCore, server: &MockServer) -> Snapshot<SyncView> {
+    login(core, server).await;
+    core.start()
+        .await
+        .expect("start должен запустить sync с комнатами");
+    wait_for_phase(&core.sync(), SyncPhase::Prepared).await
+}
+
+/// Ждёт список комнат заданной длины и возвращает снимок.
+pub async fn wait_for_rooms(
+    store: &SnapshotStore<Vec<RoomSummaryView>>,
+    expected: usize,
+) -> Snapshot<Vec<RoomSummaryView>> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+
+    loop {
+        let snapshot = store.get();
+        if snapshot.value.len() >= expected {
+            return snapshot;
+        }
+
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "список комнат не заполнился: ждали {expected}, получили {}",
+                snapshot.value.len()
+            );
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Находит карточку комнаты по идентификатору.
+pub fn summary<'a>(rooms: &'a [RoomSummaryView], room_id: &str) -> &'a RoomSummaryView {
+    rooms
+        .iter()
+        .find(|room| room.room_id == room_id)
+        .unwrap_or_else(|| panic!("комната {room_id} отсутствует в списке"))
 }

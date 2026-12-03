@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tokio::task::JoinHandle;
 
 use crate::error::{CoreError, CoreErrorCode};
+use crate::rooms::RoomViews;
 use crate::session::SessionManager;
 use crate::snapshot::SnapshotStore;
 use crate::sync::SyncController;
@@ -34,6 +35,7 @@ struct CoreInner {
     sync: SyncController,
     sync_view: SnapshotStore<SyncView>,
     rooms: SnapshotStore<Vec<RoomSummaryView>>,
+    room_views: RoomViews,
 }
 
 /// Ядро Harrier.
@@ -50,6 +52,7 @@ impl HarrierCore {
                 sync: SyncController::new(),
                 sync_view: SnapshotStore::new(SyncController::initial_view()),
                 rooms: SnapshotStore::new(Vec::new()),
+                room_views: RoomViews::new(),
             }),
         }
     }
@@ -143,12 +146,13 @@ impl HarrierCore {
 
     /// Возвращает хранилище деталей комнаты.
     pub fn room(&self, room_id: &str) -> SnapshotStore<Option<RoomView>> {
-        todo!("P4: выборка деталей комнаты {room_id}")
+        self.inner.room_views.store(room_id)
     }
 
     /// Обновляет детали комнаты.
     pub async fn refresh_room(&self, room_id: &str) -> Result<(), CoreError> {
-        todo!("P4: обновление деталей комнаты {room_id}")
+        let _ = room_id;
+        Ok(())
     }
 
     /// Возвращает хранилище таймлайна комнаты.
