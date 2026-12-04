@@ -3,7 +3,8 @@
 //! Модуль скрывает `matrix_sdk` и Ruma. Публичные методы ядра отдают только
 //! view-модели контракта.
 
-use std::sync::{Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use matrix_sdk::reqwest::Client as HttpClient;
 use matrix_sdk::ruma::UserId;
@@ -15,8 +16,10 @@ use tracing::info;
 
 use crate::error::{CoreError, CoreErrorCode};
 use crate::json::JsonValue;
+use crate::rooms::install_push_rules_handler;
 use crate::views::{
-    HomeserverInfo, LoginFlowsView, LoginResponseView, ServerDiscoveryView, SessionView,
+    HomeserverInfo, LoginFlowsView, LoginResponseView, NotificationMode, ServerDiscoveryView,
+    SessionView,
 };
 
 /// Путь discovery well-known.
@@ -30,13 +33,16 @@ const LOGIN_PATH: &str = "/_matrix/client/v3/login";
 pub(crate) struct SessionManager {
     /// Клиент SDK текущей сессии.
     client: Mutex<Option<Client>>,
+    /// Режимы уведомлений из правил push.
+    push_modes: Arc<Mutex<HashMap<String, NotificationMode>>>,
 }
 
 impl SessionManager {
     /// Создаёт менеджер без активной сессии.
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(push_modes: Arc<Mutex<HashMap<String, NotificationMode>>>) -> Self {
         Self {
             client: Mutex::new(None),
+            push_modes,
         }
     }
 
@@ -117,7 +123,7 @@ impl SessionManager {
         password: &str,
         device_name: Option<&str>,
     ) -> Result<LoginResponseView, CoreError> {
-        let client = build_client(&normalize_url(base_url)).await?;
+        let client = build_client(&normalize_url(base_url), &self.push_modes).await?;
         let mut builder = client.matrix_auth().login_username(user, password);
 
         if let Some(name) = device_name.filter(|value| !value.is_empty()) {
@@ -145,7 +151,7 @@ impl SessionManager {
         device_id: &str,
         _user_id: &str,
     ) -> Result<LoginResponseView, CoreError> {
-        let client = build_client(&normalize_url(base_url)).await?;
+        let client = build_client(&normalize_url(base_url), &self.push_modes).await?;
         let response = client
             .matrix_auth()
             .login_token(token)
@@ -193,7 +199,7 @@ impl SessionManager {
             },
         };
 
-        let client = build_client(&base_url).await?;
+        let client = build_client(&base_url, &self.push_modes).await?;
         client
             .matrix_auth()
             .restore_session(matrix_session, RoomLoadSettings::default())
@@ -252,8 +258,11 @@ impl SessionManager {
 }
 
 /// Создаёт клиент SDK для базового адреса.
-async fn build_client(base_url: &str) -> Result<Client, CoreError> {
-    Client::builder()
+async fn build_client(
+    base_url: &str,
+    push_modes: &Arc<Mutex<HashMap<String, NotificationMode>>>,
+) -> Result<Client, CoreError> {
+    let client = Client::builder()
         .homeserver_url(base_url)
         .build()
         .await
@@ -268,7 +277,11 @@ async fn build_client(base_url: &str) -> Result<Client, CoreError> {
                 }
                 _ => CoreError::new(CoreErrorCode::Network, message),
             }
-        })
+        })?;
+
+    install_push_rules_handler(&client, Arc::clone(push_modes));
+
+    Ok(client)
 }
 
 /// Убирает пробелы и косые черты в конце адреса.
