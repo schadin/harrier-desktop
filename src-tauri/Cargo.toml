@@ -15,9 +15,14 @@ rust-version = "1.61"
 tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
+harrier-core = { path = "../core" }
 serde_json = "1.0.109"
 serde = { version = "1.0.193", features = ["derive"] }
-tauri = { version = "2.11.2", features = [ "devtools", "tray-icon", "image-png"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive"] }
+specta-typescript = "0.0.15"
+tauri = { version = "2.11.2", features = [ "devtools", "tray-icon", "image-png", "specta"] }
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 tauri-plugin-localhost = "2.3.2"
 tauri-plugin-window-state = "2.4.1"
 tauri-plugin-clipboard-manager = "2.3.2"
@@ -48,6 +53,10 @@ tauri-plugin-autostart = "~2.5.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 libappindicator = "0.9.0"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+wiremock = "0.6"
 
 [lib]
 name = "app_lib"

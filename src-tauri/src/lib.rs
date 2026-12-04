@@ -2,8 +2,10 @@
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
 )]
+#![recursion_limit = "256"]
 
 // mod menu;
+mod core;
 mod migrate;
 mod paths;
 mod settings;
@@ -67,12 +69,27 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(tray::DesktopState::default())
+        .manage(core::CoreState::new())
         .invoke_handler(tauri::generate_handler![
             settings::set_single_instance,
             tray::set_desktop_settings,
             tray::set_statuses,
             tray::set_active_status,
-            tray::set_tray_icon
+            tray::set_tray_icon,
+            core::core_discover,
+            core::core_login,
+            core::core_login_flows,
+            core::core_restore,
+            core::core_start,
+            core::core_stop,
+            core::core_retry_sync,
+            core::core_logout,
+            core::core_room_list,
+            core::core_room,
+            core::core_timeline,
+            core::core_paginate_backward,
+            core::core_subscribe,
+            core::core_unsubscribe
         ])
         .setup(move |app| {
             // Dev: use devUrl from tauri.conf.json (http://localhost:8080) to support HMR
