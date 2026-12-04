@@ -28,7 +28,9 @@ struct RoomsLog {
 
 impl RoomsLog {
     /// Подключает слушателя к хранилищу комнат.
-    fn attach(store: &harrier_core::SnapshotStore<Vec<RoomSummaryView>>) -> (Self, harrier_core::Subscription) {
+    fn attach(
+        store: &harrier_core::SnapshotStore<Vec<RoomSummaryView>>,
+    ) -> (Self, harrier_core::Subscription) {
         let log = Self::default();
         let sink = Arc::clone(&log.snapshots);
         let subscription = store.subscribe(move |snapshot| {
@@ -84,9 +86,11 @@ async fn wait_for_renamed_room(
 
     loop {
         let snapshot = store.get();
-        if snapshot.value.iter().any(|room| {
-            room.room_id == room_id && room.name == name
-        }) {
+        if snapshot
+            .value
+            .iter()
+            .any(|room| room.room_id == room_id && room.name == name)
+        {
             return snapshot;
         }
 
@@ -124,7 +128,11 @@ async fn initial_sync_keeps_room_ids_stable() {
 
     login_and_start(&core, &server).await;
     let snapshot = wait_for_rooms(&rooms_store, 6).await;
-    let ids: Vec<&str> = snapshot.value.iter().map(|room| room.room_id.as_str()).collect();
+    let ids: Vec<&str> = snapshot
+        .value
+        .iter()
+        .map(|room| room.room_id.as_str())
+        .collect();
 
     for expected in [
         JOINED_ROOM,
@@ -143,7 +151,10 @@ async fn initial_sync_keeps_room_ids_stable() {
             .windows(2)
             .all(|pair| pair[0].revision < pair[1].revision),
         "ревизия должна возрастать: {:?}",
-        snapshots.iter().map(|item| item.revision).collect::<Vec<_>>()
+        snapshots
+            .iter()
+            .map(|item| item.revision)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -243,7 +254,10 @@ async fn room_view_exposes_via_servers_and_space_children() {
     let space = wait_for_room_view(&core.room(SPACE_ROOM), 1).await;
 
     assert!(
-        joined.via_servers.iter().any(|server| server == "example.org"),
+        joined
+            .via_servers
+            .iter()
+            .any(|server| server == "example.org"),
         "viaServers должен содержать сервер создателя: {:?}",
         joined.via_servers
     );
@@ -315,7 +329,10 @@ async fn incremental_sync_keeps_other_rooms_and_monotonic_revision() {
             .windows(2)
             .all(|pair| pair[0].revision < pair[1].revision),
         "ревизии должны только возрастать: {:?}",
-        snapshots.iter().map(|item| item.revision).collect::<Vec<_>>()
+        snapshots
+            .iter()
+            .map(|item| item.revision)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -345,7 +362,10 @@ async fn sync_without_sliding_sync_returns_core_error_without_js_fallback() {
     let core = HarrierCore::new();
     login(&core, &server).await;
 
-    let error = core.start().await.expect_err("без sliding sync старт даёт ошибку");
+    let error = core
+        .start()
+        .await
+        .expect_err("без sliding sync старт даёт ошибку");
 
     assert_eq!(error.code, CoreErrorCode::Unsupported);
     assert!(

@@ -12,6 +12,7 @@ name = "harrier_core"
 path = "src/lib.rs"
 
 [dependencies]
+futures-util = "0.3"
 matrix-sdk = { version = "=0.20.0", default-features = false, features = ["rustls-aws-lc-rs"] }
 matrix-sdk-ui = { version = "=0.20.0", default-features = false, features = ["rustls-aws-lc-rs"] }
 serde = { version = "1", features = ["derive"] }
@@ -20,10 +21,14 @@ specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
 specta-serde = "0.0.15"
 specta-typescript = "0.0.15"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 wiremock = "0.6"
+
+[lints.clippy]
+# Compile-test намеренно проверяет тип future без ожидания.
+let_underscore_future = "allow"

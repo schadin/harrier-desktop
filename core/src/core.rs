@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::task::JoinHandle;
 
 use crate::error::{CoreError, CoreErrorCode};
-use crate::rooms::RoomViews;
+use crate::rooms::{RoomListWatcher, RoomViews};
 use crate::session::SessionManager;
 use crate::snapshot::SnapshotStore;
 use crate::sync::SyncController;
@@ -36,6 +36,7 @@ struct CoreInner {
     sync_view: SnapshotStore<SyncView>,
     rooms: SnapshotStore<Vec<RoomSummaryView>>,
     room_views: RoomViews,
+    room_list: RoomListWatcher,
 }
 
 /// Ядро Harrier.
@@ -46,13 +47,16 @@ pub struct HarrierCore {
 impl HarrierCore {
     /// Создаёт ядро без активной сессии и без задач sync.
     pub fn new() -> Self {
+        let room_views = RoomViews::new();
+
         Self {
             inner: Arc::new(CoreInner {
-                session: SessionManager::new(),
+                session: SessionManager::new(room_views.push_modes()),
                 sync: SyncController::new(),
                 sync_view: SnapshotStore::new(SyncController::initial_view()),
                 rooms: SnapshotStore::new(Vec::new()),
-                room_views: RoomViews::new(),
+                room_views,
+                room_list: RoomListWatcher::new(),
             }),
         }
     }
@@ -146,13 +150,18 @@ impl HarrierCore {
 
     /// Возвращает хранилище деталей комнаты.
     pub fn room(&self, room_id: &str) -> SnapshotStore<Option<RoomView>> {
-        self.inner.room_views.store(room_id)
+        let store = self.inner.room_views.store(room_id);
+        self.spawn_room_refresh(room_id);
+        store
     }
 
     /// Обновляет детали комнаты.
     pub async fn refresh_room(&self, room_id: &str) -> Result<(), CoreError> {
-        let _ = room_id;
-        Ok(())
+        join(spawn_refresh_room(
+            Arc::clone(&self.inner),
+            room_id.to_owned(),
+        ))
+        .await
     }
 
     /// Возвращает хранилище таймлайна комнаты.
@@ -172,7 +181,28 @@ impl HarrierCore {
 
     /// Отменяет задачи ядра.
     pub fn shutdown(&self) {
+        self.inner.room_list.stop();
         self.inner.sync.shutdown(&self.inner.sync_view);
+    }
+
+    /// Запускает фоновое обновление деталей комнаты.
+    fn spawn_room_refresh(&self, room_id: &str) {
+        let Some(client) = self.inner.session.client() else {
+            return;
+        };
+
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+
+        let views = self.inner.room_views.clone();
+        let room_id = room_id.to_owned();
+
+        handle.spawn(async move {
+            if let Err(error) = views.refresh(&client, &room_id).await {
+                tracing::warn!(message = %error.message, room = %room_id, "не удалось обновить комнату");
+            }
+        });
     }
 }
 
@@ -181,25 +211,50 @@ fn spawn_start(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
     tokio::spawn(async move {
         inner
             .sync
-            .start(inner.session.client(), &inner.sync_view)
+            .start(
+                inner.session.client(),
+                &inner.sync_view,
+                &inner.rooms,
+                &inner.room_views,
+                &inner.room_list,
+            )
             .await
     })
 }
 
 /// Запускает задачу остановки sync.
 fn spawn_stop(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
-    tokio::spawn(async move { inner.sync.stop(&inner.sync_view).await })
+    tokio::spawn(async move {
+        inner.room_list.stop();
+        inner.sync.stop(&inner.sync_view).await
+    })
 }
 
 /// Запускает задачу выхода из сессии.
 fn spawn_logout(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
     tokio::spawn(async move {
+        inner.room_list.stop();
+        inner.room_views.clear();
         let logout = inner.session.logout().await;
         let stopped = inner.sync.stop(&inner.sync_view).await;
 
         logout?;
 
         stopped
+    })
+}
+
+/// Запускает задачу обновления комнаты.
+fn spawn_refresh_room(inner: Arc<CoreInner>, room_id: String) -> JoinHandle<Result<(), CoreError>> {
+    tokio::spawn(async move {
+        let Some(client) = inner.session.client() else {
+            return Err(CoreError::new(
+                CoreErrorCode::Unauthorized,
+                "сессия не восстановлена",
+            ));
+        };
+
+        inner.room_views.refresh(&client, &room_id).await
     })
 }
 
@@ -223,6 +278,7 @@ impl Default for HarrierCore {
 impl Drop for HarrierCore {
     fn drop(&mut self) {
         if Arc::strong_count(&self.inner) == 1 {
+            self.inner.room_list.stop();
             self.inner.sync.shutdown(&self.inner.sync_view);
         }
     }

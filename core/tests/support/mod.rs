@@ -496,8 +496,11 @@ pub async fn rooms_server() -> MockServer {
                     initial_account_data(),
                 ))
             } else {
-                ResponseTemplate::new(200)
-                    .set_body_json(rooms_response("2", incremental_rooms(), json!([])))
+                ResponseTemplate::new(200).set_body_json(rooms_response(
+                    "2",
+                    incremental_rooms(),
+                    json!([]),
+                ))
             }
         })
         .mount(&server)
