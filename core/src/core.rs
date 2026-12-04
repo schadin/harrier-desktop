@@ -169,12 +169,17 @@ impl HarrierCore {
 
     /// Возвращает хранилище таймлайна комнаты.
     pub fn timeline(&self, room_id: &str) -> SnapshotStore<TimelineView> {
-        self.inner.timelines.store(room_id)
+        self.inner
+            .timelines
+            .store(room_id, self.inner.session.client())
     }
 
     /// Подгружает историю таймлайна назад.
     pub async fn paginate_backward(&self, room_id: &str, limit: u32) -> Result<(), CoreError> {
-        self.inner.timelines.paginate_backward(room_id, limit).await
+        self.inner
+            .timelines
+            .paginate_backward(room_id, limit, self.inner.session.client())
+            .await
     }
 
     /// Освобождает таймлайн комнаты.
@@ -230,6 +235,7 @@ fn spawn_start(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
 fn spawn_stop(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
     tokio::spawn(async move {
         inner.room_list.stop();
+        inner.timelines.shutdown();
         inner.sync.stop(&inner.sync_view).await
     })
 }
