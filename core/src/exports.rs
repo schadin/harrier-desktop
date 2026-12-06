@@ -13,9 +13,9 @@ use crate::error::CoreError;
 use crate::json::JsonValue;
 use crate::views::{
     IdentityProviderView, LoginFlowView, LoginFlowsView, LoginResponseView, MessageAttachmentKind,
-    MessageAttachmentView, MessageContentView, ReactionCountView, ReactionEventView, RoomSummaryView,
-    RoomView, ServerDiscoveryView, SessionView, SyncView, TimelineItem, TimelineRelationView,
-    TimelineView,
+    MessageAttachmentView, MessageContentView, ReactionCountView, ReactionEventView,
+    RoomSummaryView, RoomView, ServerDiscoveryView, SessionView, SyncView, TimelineItem,
+    TimelineRelationView, TimelineView,
 };
 
 /// Заголовок generated-файла. Текст постоянный, чтобы генерация была детерминированной.
