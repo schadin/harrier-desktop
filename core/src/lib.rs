@@ -12,6 +12,7 @@ pub mod rooms;
 pub mod session;
 pub mod snapshot;
 pub mod sync;
+pub mod timeline;
 pub mod views;
 
 pub use core::{CoreCapabilities, HarrierCore};

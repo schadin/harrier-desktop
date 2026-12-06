@@ -462,6 +462,9 @@ pub struct ReactionCountView {
 }
 
 /// Элемент таймлайна. Тег `kind` задаёт вариант.
+///
+/// Размер вариантов не совпадает: это DTO контракта, а не рабочая структура.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(
     tag = "kind",

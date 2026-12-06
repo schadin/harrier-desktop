@@ -12,6 +12,7 @@ use crate::rooms::{RoomListWatcher, RoomViews};
 use crate::session::SessionManager;
 use crate::snapshot::SnapshotStore;
 use crate::sync::SyncController;
+use crate::timeline::Timelines;
 use crate::views::{
     LoginFlowsView, LoginResponseView, RoomSummaryView, RoomView, ServerDiscoveryView, SessionView,
     SyncView, TimelineView,
@@ -37,6 +38,7 @@ struct CoreInner {
     rooms: SnapshotStore<Vec<RoomSummaryView>>,
     room_views: RoomViews,
     room_list: RoomListWatcher,
+    timelines: Timelines,
 }
 
 /// Ядро Harrier.
@@ -57,6 +59,7 @@ impl HarrierCore {
                 rooms: SnapshotStore::new(Vec::new()),
                 room_views,
                 room_list: RoomListWatcher::new(),
+                timelines: Timelines::new(),
             }),
         }
     }
@@ -166,22 +169,28 @@ impl HarrierCore {
 
     /// Возвращает хранилище таймлайна комнаты.
     pub fn timeline(&self, room_id: &str) -> SnapshotStore<TimelineView> {
-        todo!("P5: выборка таймлайна комнаты {room_id}")
+        self.inner
+            .timelines
+            .store(room_id, self.inner.session.client())
     }
 
     /// Подгружает историю таймлайна назад.
     pub async fn paginate_backward(&self, room_id: &str, limit: u32) -> Result<(), CoreError> {
-        todo!("P5: подгрузка истории комнаты {room_id} с лимитом {limit}")
+        self.inner
+            .timelines
+            .paginate_backward(room_id, limit, self.inner.session.client())
+            .await
     }
 
     /// Освобождает таймлайн комнаты.
     pub fn release_timeline(&self, room_id: &str) {
-        todo!("P5: освобождение таймлайна комнаты {room_id}")
+        self.inner.timelines.release(room_id);
     }
 
     /// Отменяет задачи ядра.
     pub fn shutdown(&self) {
         self.inner.room_list.stop();
+        self.inner.timelines.shutdown();
         self.inner.sync.shutdown(&self.inner.sync_view);
     }
 
@@ -226,6 +235,7 @@ fn spawn_start(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
 fn spawn_stop(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
     tokio::spawn(async move {
         inner.room_list.stop();
+        inner.timelines.shutdown();
         inner.sync.stop(&inner.sync_view).await
     })
 }
@@ -235,6 +245,7 @@ fn spawn_logout(inner: Arc<CoreInner>) -> JoinHandle<Result<(), CoreError>> {
     tokio::spawn(async move {
         inner.room_list.stop();
         inner.room_views.clear();
+        inner.timelines.shutdown();
         let logout = inner.session.logout().await;
         let stopped = inner.sync.stop(&inner.sync_view).await;
 
@@ -279,6 +290,7 @@ impl Drop for HarrierCore {
     fn drop(&mut self) {
         if Arc::strong_count(&self.inner) == 1 {
             self.inner.room_list.stop();
+            self.inner.timelines.shutdown();
             self.inner.sync.shutdown(&self.inner.sync_view);
         }
     }
