@@ -10,24 +10,30 @@ const outputPath = resolve(
   'client/packages/core/src/generated/core.ts'
 );
 
-const run = spawnSync(
-  'cargo',
-  [
-    'run',
-    '--quiet',
-    '--package',
-    'harrier-core',
-    '--bin',
-    'harrier-core-types',
-    '--',
-    outputPath,
-  ],
-  { cwd: workspaceRoot, stdio: 'inherit' }
-);
+function run(args) {
+  const result = spawnSync('cargo', args, {
+    cwd: workspaceRoot,
+    stdio: 'inherit',
+  });
 
-if (run.error) {
-  process.stderr.write(`не удалось запустить cargo: ${run.error.message}\n`);
-  process.exit(1);
+  if (result.error) {
+    process.stderr.write(`не удалось запустить cargo: ${result.error.message}\n`);
+    process.exit(1);
+  }
+  if (result.status !== 0) {
+    process.exit(result.status ?? 1);
+  }
 }
 
-process.exit(run.status ?? 1);
+run([
+  'run',
+  '--quiet',
+  '--package',
+  'harrier-core',
+  '--bin',
+  'harrier-core-types',
+  '--',
+  outputPath,
+]);
+
+run(['run', '--quiet', '--package', 'harrier', '--bin', 'export-core-bindings']);

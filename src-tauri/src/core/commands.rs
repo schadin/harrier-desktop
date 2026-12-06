@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use harrier_core::{
-    CoreError, HarrierCore, LoginFlowsView, LoginResponseView, ServerDiscoveryView, SessionView,
+    CoreError, CoreErrorCode, HarrierCore, LoginFlowsView, LoginResponseView, ServerDiscoveryView,
+    SessionView,
 };
 
 use crate::core::channels::{ChannelKey, ChannelRegistry, ChannelSubscription, SnapshotSink};
@@ -83,41 +84,49 @@ pub const COMMANDS: &[CommandSpec] = &[
 
 /// Слой команд поверх публичного ядра.
 pub struct CoreCommands {
-    core: HarrierCore,
+    /// Ядро Harrier.
+    core: Arc<HarrierCore>,
+    /// Реестр подписок каналов.
     channels: Arc<ChannelRegistry>,
 }
 
 impl CoreCommands {
     /// Создаёт слой команд для ядра.
     pub fn new(core: HarrierCore) -> Self {
-        Self {
-            core,
-            channels: Arc::new(ChannelRegistry::new()),
-        }
+        let core = Arc::new(core);
+        let release = Arc::clone(&core);
+        let channels = Arc::new(ChannelRegistry::with_close_handler(move |key| {
+            if key.channel != CoreChannel::Timeline {
+                return;
+            }
+
+            if let Some(room_id) = key.room_id.as_deref() {
+                release.release_timeline(room_id);
+            }
+        }));
+
+        Self { core, channels }
     }
 
     /// Возвращает ядро.
     pub fn core(&self) -> &HarrierCore {
-        &self.core
+        self.core.as_ref()
     }
 
-    /// Возвращает реестр каналов.
+    /// Возвращает реестр каналов. Нужен тестам слоя команд.
+    #[cfg(test)]
     pub(crate) fn channels(&self) -> &Arc<ChannelRegistry> {
         &self.channels
     }
 
     /// Читает discovery сервера.
     pub async fn discover(&self, server: &str) -> Result<ServerDiscoveryView, CoreError> {
-        let _ = server;
-
-        todo!("P7: команда discovery")
+        self.core.discover(server).await
     }
 
     /// Возвращает способы входа сервера.
     pub async fn login_flows(&self, base_url: &str) -> Result<LoginFlowsView, CoreError> {
-        let _ = base_url;
-
-        todo!("P7: команда login flows")
+        self.core.login_flows(base_url).await
     }
 
     /// Выполняет вход по паролю или токену.
@@ -126,67 +135,127 @@ impl CoreCommands {
         base_url: &str,
         request: LoginRequest,
     ) -> Result<LoginResponseView, CoreError> {
-        let _ = (base_url, request);
+        if let Some(password) = request.password.as_deref() {
+            let user = request
+                .identifier
+                .as_ref()
+                .and_then(|identifier| identifier.user.as_deref())
+                .filter(|user| !user.is_empty())
+                .ok_or_else(|| {
+                    CoreError::new(
+                        CoreErrorCode::InvalidRequest,
+                        "вход по паролю требует идентификатор пользователя",
+                    )
+                })?;
 
-        todo!("P7: команда login")
+            return self
+                .core
+                .login_password(
+                    base_url,
+                    user,
+                    password,
+                    request.initial_device_display_name.as_deref(),
+                )
+                .await;
+        }
+
+        if let Some(token) = request.token.as_deref() {
+            let user_id = request
+                .identifier
+                .as_ref()
+                .and_then(|identifier| identifier.user.as_deref())
+                .unwrap_or_default();
+
+            return self.core.login_token(base_url, token, "", user_id).await;
+        }
+
+        Err(CoreError::new(
+            CoreErrorCode::InvalidRequest,
+            "запрос входа не содержит пароль или токен",
+        ))
     }
 
     /// Восстанавливает сессию.
     pub async fn restore(&self, session: RestoreSession) -> Result<SessionView, CoreError> {
-        let _ = session;
+        let RestoreSession {
+            base_url,
+            access_token,
+            user_id,
+            device_id,
+        } = session;
 
-        todo!("P7: команда restore")
+        let login = LoginResponseView {
+            access_token,
+            device_id,
+            user_id,
+        };
+
+        self.core.restore(&base_url, &login).await
     }
 
     /// Запускает sync.
     pub async fn start(&self) -> Result<(), CoreError> {
-        todo!("P7: команда start")
+        let result = self.core.start().await;
+
+        self.close_on_session_error(result)
     }
 
     /// Останавливает sync и закрывает каналы.
     pub async fn stop(&self) -> Result<(), CoreError> {
-        todo!("P7: команда stop")
+        let result = self.core.stop().await;
+
+        self.channels.close_all();
+        result
     }
 
     /// Повторяет sync.
     pub async fn retry_sync(&self) -> Result<(), CoreError> {
-        todo!("P7: команда retry sync")
+        let result = self.core.retry_sync().await;
+
+        self.close_on_session_error(result)
     }
 
     /// Завершает сессию и закрывает каналы.
     pub async fn logout(&self) -> Result<(), CoreError> {
-        todo!("P7: команда logout")
+        let result = self.core.logout().await;
+
+        self.channels.close_all();
+        result
     }
 
     /// Возвращает текущий snapshot sync.
     pub fn sync_snapshot(&self) -> Result<ChannelSnapshot, CoreError> {
-        todo!("P7: snapshot sync")
+        let snapshot = self.core.sync().get();
+
+        ChannelSnapshot::from_snapshot(&snapshot)
     }
 
     /// Возвращает текущий snapshot списка комнат.
     pub fn room_list(&self) -> Result<ChannelSnapshot, CoreError> {
-        todo!("P7: snapshot списка комнат")
+        let snapshot = self.core.rooms().get();
+
+        ChannelSnapshot::from_snapshot(&snapshot)
     }
 
     /// Возвращает текущий snapshot деталей комнаты.
     pub fn room(&self, room_id: &str) -> Result<ChannelSnapshot, CoreError> {
-        let _ = room_id;
+        let snapshot = self.core.room(room_id).get();
 
-        todo!("P7: snapshot комнаты")
+        ChannelSnapshot::from_snapshot(&snapshot)
     }
 
     /// Возвращает текущий snapshot таймлайна комнаты.
     pub fn timeline(&self, room_id: &str) -> Result<ChannelSnapshot, CoreError> {
-        let _ = room_id;
+        let snapshot = self.core.timeline(room_id).get();
 
-        todo!("P7: snapshot таймлайна")
+        ChannelSnapshot::from_snapshot(&snapshot)
     }
 
     /// Подгружает историю таймлайна назад.
     pub async fn paginate_backward(&self, room_id: &str, limit: u32) -> Result<(), CoreError> {
-        let _ = (room_id, limit);
+        let result = self.core.paginate_backward(room_id, limit).await;
 
-        todo!("P7: backward pagination")
+        self.close_on_session_error(result)
     }
 
     /// Открывает подписку на канал.
@@ -196,24 +265,46 @@ impl CoreCommands {
         args: ChannelArgs,
         sink: SnapshotSink,
     ) -> Result<ChannelSubscription, CoreError> {
-        let _ = (channel, args, sink);
+        let key = ChannelKey::new(channel, args.room_id.as_deref());
 
-        todo!("P7: подписка на канал")
+        match channel {
+            CoreChannel::Sync => {
+                let source = Arc::new(self.core.sync());
+
+                self.channels.subscribe(key, source, sink)
+            }
+            CoreChannel::Rooms => {
+                let source = Arc::new(self.core.rooms());
+
+                self.channels.subscribe(key, source, sink)
+            }
+            CoreChannel::Room => {
+                let room_id = args.require_room_id()?;
+                let source = Arc::new(self.core.room(room_id));
+
+                self.channels.subscribe(key, source, sink)
+            }
+            CoreChannel::Timeline => {
+                let room_id = args.require_room_id()?;
+                let source = Arc::new(self.core.timeline(room_id));
+
+                self.channels.subscribe(key, source, sink)
+            }
+        }
     }
 
     /// Закрывает подписку на канал.
     pub fn unsubscribe(&self, channel: CoreChannel, args: &ChannelArgs) -> Result<bool, CoreError> {
         let key = ChannelKey::new(channel, args.room_id.as_deref());
-        let _ = (channel, key);
 
-        todo!("P7: отмена подписки на канал")
+        Ok(self.channels.unsubscribe(&key))
     }
 
     /// Отправляет сообщение. Команда записи вне профиля.
     pub async fn send_message(&self, room_id: &str, body: &str) -> Result<(), CoreError> {
         let _ = (room_id, body);
 
-        todo!("P7: команда записи send message")
+        Err(write_unsupported("core.sendMessage"))
     }
 
     /// Изменяет сообщение. Команда записи вне профиля.
@@ -225,49 +316,58 @@ impl CoreCommands {
     ) -> Result<(), CoreError> {
         let _ = (room_id, event_id, body);
 
-        todo!("P7: команда записи edit message")
+        Err(write_unsupported("core.editMessage"))
     }
 
     /// Удаляет сообщение. Команда записи вне профиля.
     pub async fn redact(&self, room_id: &str, event_id: &str) -> Result<(), CoreError> {
         let _ = (room_id, event_id);
 
-        todo!("P7: команда записи redact message")
+        Err(write_unsupported("core.redact"))
     }
 
     /// Ставит реакцию. Команда записи вне профиля.
     pub async fn react(&self, room_id: &str, event_id: &str, key: &str) -> Result<(), CoreError> {
         let _ = (room_id, event_id, key);
 
-        todo!("P7: команда записи reaction")
+        Err(write_unsupported("core.react"))
     }
 
     /// Ставит отметку о прочтении. Команда записи вне профиля.
     pub async fn mark_read(&self, room_id: &str, event_id: &str) -> Result<(), CoreError> {
         let _ = (room_id, event_id);
 
-        todo!("P7: команда записи read receipt")
+        Err(write_unsupported("core.markRead"))
     }
 
     /// Отправляет состояние набора текста. Команда записи вне профиля.
     pub async fn set_typing(&self, room_id: &str, typing: bool) -> Result<(), CoreError> {
         let _ = (room_id, typing);
 
-        todo!("P7: команда записи typing")
+        Err(write_unsupported("core.setTyping"))
     }
 
     /// Входит в комнату. Команда записи вне профиля.
     pub async fn join_room(&self, room_id_or_alias: &str) -> Result<(), CoreError> {
         let _ = room_id_or_alias;
 
-        todo!("P7: команда записи join room")
+        Err(write_unsupported("core.joinRoom"))
     }
 
     /// Покидает комнату. Команда записи вне профиля.
     pub async fn leave_room(&self, room_id: &str) -> Result<(), CoreError> {
         let _ = room_id;
 
-        todo!("P7: команда записи leave room")
+        Err(write_unsupported("core.leaveRoom"))
+    }
+
+    /// Закрывает каналы, если ядро вернуло ошибку сессии.
+    fn close_on_session_error(&self, result: Result<(), CoreError>) -> Result<(), CoreError> {
+        if matches!(&result, Err(error) if error.code == CoreErrorCode::Unauthorized) {
+            self.channels.close_all();
+        }
+
+        result
     }
 }
 
@@ -284,4 +384,9 @@ impl std::fmt::Debug for CoreCommands {
             .field("commands", &COMMANDS.len())
             .finish_non_exhaustive()
     }
+}
+
+/// Создаёт ошибку команды записи вне профиля ядра.
+fn write_unsupported(operation: &str) -> CoreError {
+    CoreError::unsupported(format!("{operation}: операция вне профиля ядра"))
 }

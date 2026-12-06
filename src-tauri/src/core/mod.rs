@@ -1,16 +1,18 @@
 //! Tauri-слой Rust-ядра: состояние, команды и каналы.
 //!
 //! Обёртки `#[tauri::command]` только переводят аргументы IPC в вызовы
-//! `CoreCommands`. Логика живёт в [`commands`] и [`channels`].
+//! `CoreCommands`. Логика живёт в [`commands`] и [`channels`]. Async-команды
+//! работают на общем Tokio runtime Tauri вместе с задачами ядра.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use harrier_core::{
     CoreError, HarrierCore, LoginFlowsView, LoginResponseView, ServerDiscoveryView, SessionView,
 };
 
-use crate::core::channels::SnapshotSink;
+use crate::core::channels::{ChannelKey, ChannelSubscription, SnapshotSink};
 use crate::core::commands::CoreCommands;
 use crate::core::dto::{ChannelArgs, ChannelSnapshot, CoreChannel, LoginRequest, RestoreSession};
 
@@ -22,6 +24,8 @@ pub mod dto;
 pub struct CoreState {
     /// Слой команд.
     pub commands: CoreCommands,
+    /// Живые подписки IPC: ключ канала и handle.
+    subscriptions: Mutex<HashMap<ChannelKey, ChannelSubscription>>,
 }
 
 impl CoreState {
@@ -29,7 +33,51 @@ impl CoreState {
     pub fn new() -> Self {
         Self {
             commands: CoreCommands::new(HarrierCore::new()),
+            subscriptions: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Сохраняет подписку IPC.
+    ///
+    /// Новый handle вытесняет старый handle того же канала. Канал остаётся
+    /// открытым до последнего handle.
+    fn register_subscription(&self, key: ChannelKey, subscription: ChannelSubscription) {
+        let previous = self.lock_subscriptions().insert(key, subscription);
+
+        drop(previous);
+    }
+
+    /// Убирает подписку IPC.
+    fn forget_subscription(&self, key: &ChannelKey) {
+        let _ = self.lock_subscriptions().remove(key);
+    }
+
+    /// Убирает все подписки IPC.
+    fn clear_subscriptions(&self) {
+        self.lock_subscriptions().clear();
+    }
+
+    /// Блокирует реестр подписок IPC.
+    fn lock_subscriptions(&self) -> MutexGuard<'_, HashMap<ChannelKey, ChannelSubscription>> {
+        self.subscriptions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Останавливает sync и закрывает каналы.
+    pub async fn stop(&self) -> Result<(), CoreError> {
+        let result = self.commands.stop().await;
+
+        self.clear_subscriptions();
+        result
+    }
+
+    /// Завершает сессию и закрывает каналы.
+    pub async fn logout(&self) -> Result<(), CoreError> {
+        let result = self.commands.logout().await;
+
+        self.clear_subscriptions();
+        result
     }
 }
 
@@ -91,7 +139,7 @@ pub async fn core_start(state: tauri::State<'_, CoreState>) -> Result<(), CoreEr
 #[tauri::command]
 #[specta::specta]
 pub async fn core_stop(state: tauri::State<'_, CoreState>) -> Result<(), CoreError> {
-    state.commands.stop().await
+    state.stop().await
 }
 
 /// Повторяет sync.
@@ -105,7 +153,7 @@ pub async fn core_retry_sync(state: tauri::State<'_, CoreState>) -> Result<(), C
 #[tauri::command]
 #[specta::specta]
 pub async fn core_logout(state: tauri::State<'_, CoreState>) -> Result<(), CoreError> {
-    state.commands.logout().await
+    state.logout().await
 }
 
 /// Возвращает snapshot списка комнат.
@@ -118,7 +166,7 @@ pub fn core_room_list(state: tauri::State<'_, CoreState>) -> Result<ChannelSnaps
 /// Возвращает snapshot деталей комнаты.
 #[tauri::command]
 #[specta::specta]
-pub fn core_room(
+pub async fn core_room(
     state: tauri::State<'_, CoreState>,
     room_id: String,
 ) -> Result<ChannelSnapshot, CoreError> {
@@ -128,7 +176,7 @@ pub fn core_room(
 /// Возвращает snapshot таймлайна комнаты.
 #[tauri::command]
 #[specta::specta]
-pub fn core_timeline(
+pub async fn core_timeline(
     state: tauri::State<'_, CoreState>,
     room_id: String,
 ) -> Result<ChannelSnapshot, CoreError> {
@@ -149,19 +197,21 @@ pub async fn core_paginate_backward(
 /// Открывает канал snapshots.
 #[tauri::command]
 #[specta::specta]
-pub fn core_subscribe(
+pub async fn core_subscribe(
     state: tauri::State<'_, CoreState>,
     channel: CoreChannel,
     args: ChannelArgs,
     stream: tauri::ipc::Channel<ChannelSnapshot>,
 ) -> Result<(), CoreError> {
+    let key = ChannelKey::new(channel, args.room_id.as_deref());
     let sink: SnapshotSink = Arc::new(move |snapshot| {
         let _ = stream.send(snapshot);
     });
+    let subscription = state.commands.subscribe(channel, args, sink)?;
 
-    let _subscription = state.commands.subscribe(channel, args, sink)?;
+    state.register_subscription(key, subscription);
 
-    todo!("P7: удержание подписки канала")
+    Ok(())
 }
 
 /// Закрывает канал snapshots.
@@ -172,7 +222,12 @@ pub fn core_unsubscribe(
     channel: CoreChannel,
     args: ChannelArgs,
 ) -> Result<bool, CoreError> {
-    state.commands.unsubscribe(channel, &args)
+    let key = ChannelKey::new(channel, args.room_id.as_deref());
+    let closed = state.commands.unsubscribe(channel, &args)?;
+
+    state.forget_subscription(&key);
+
+    Ok(closed)
 }
 
 /// Возвращает путь файла привязок команд.
@@ -212,4 +267,5 @@ pub fn export_bindings() -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 mod tests;

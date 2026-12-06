@@ -5,7 +5,7 @@
 #![recursion_limit = "256"]
 
 // mod menu;
-mod core;
+pub mod core;
 mod migrate;
 mod paths;
 mod settings;

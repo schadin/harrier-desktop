@@ -4,7 +4,8 @@
 //! Первая подписка открывает канал, последняя закрывает его. Слушатель сразу
 //! получает текущий snapshot, затем только новые ревизии.
 
-use std::sync::{Arc, Weak};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use harrier_core::{CoreError, Snapshot, SnapshotStore};
 use serde::Serialize;
@@ -91,19 +92,112 @@ impl std::fmt::Debug for SourceSubscription {
     }
 }
 
+/// Состояние открытого канала.
+#[derive(Default)]
+struct ChannelState {
+    /// Идентификатор следующей подписки.
+    next_id: u64,
+    /// Подписчики канала.
+    subscribers: HashMap<u64, SnapshotSink>,
+    /// Последний snapshot канала.
+    current: Option<ChannelSnapshot>,
+}
+
+/// Открытый канал: подписчики, последний snapshot и listener ядра.
+struct ChannelEntry {
+    /// Подписчики и последний snapshot.
+    state: Mutex<ChannelState>,
+    /// Listener ядра. `Drop` источника закрывает его.
+    listener: Mutex<Option<SourceSubscription>>,
+}
+
+impl ChannelEntry {
+    /// Создаёт канал без подписчиков и без listener.
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(ChannelState::default()),
+            listener: Mutex::new(None),
+        }
+    }
+
+    /// Блокирует состояние канала.
+    fn lock_state(&self) -> MutexGuard<'_, ChannelState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Добавляет подписчика и сразу отдаёт ему текущий snapshot.
+    ///
+    /// Канал отдаёт snapshot под замком состояния: так подписчик не получит
+    /// новую ревизию раньше текущей.
+    fn add(&self, sink: SnapshotSink) -> u64 {
+        let mut state = self.lock_state();
+        let id = state.next_id;
+        state.next_id += 1;
+        state.subscribers.insert(id, Arc::clone(&sink));
+
+        if let Some(current) = state.current.clone() {
+            sink(current);
+        }
+
+        id
+    }
+
+    /// Публикует snapshot всем подписчикам.
+    ///
+    /// Канал отдаёт snapshot под замком состояния: так каждый подписчик
+    /// получает ревизии по порядку.
+    fn publish(&self, snapshot: ChannelSnapshot) {
+        let mut state = self.lock_state();
+        state.current = Some(snapshot.clone());
+
+        for sink in state.subscribers.values() {
+            sink(snapshot.clone());
+        }
+    }
+
+    /// Снимает подписчика. Возвращает `true`, если подписчиков не осталось.
+    fn remove(&self, id: u64) -> bool {
+        let mut state = self.lock_state();
+        state.subscribers.remove(&id);
+        state.subscribers.is_empty()
+    }
+}
+
+/// Обработчик закрытия канала.
+type CloseHandler = Arc<dyn Fn(&ChannelKey) + Send + Sync>;
+
 /// Реестр подписок каналов.
-///
-/// Заглушка P7: реализация ведёт refcount и удержание listener ядра.
-#[derive(Debug, Default)]
 pub struct ChannelRegistry {
-    /// Место для состояния реестра.
-    _private: (),
+    /// Открытые каналы.
+    channels: Mutex<HashMap<ChannelKey, Arc<ChannelEntry>>>,
+    /// Обработчик закрытия канала.
+    on_close: Option<CloseHandler>,
 }
 
 impl ChannelRegistry {
     /// Создаёт пустой реестр.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            channels: Mutex::new(HashMap::new()),
+            on_close: None,
+        }
+    }
+
+    /// Создаёт пустой реестр с обработчиком закрытия канала.
+    ///
+    /// Реестр зовёт обработчик после закрытия канала, вне замка реестра.
+    pub fn with_close_handler(handler: impl Fn(&ChannelKey) + Send + Sync + 'static) -> Self {
+        Self {
+            channels: Mutex::new(HashMap::new()),
+            on_close: Some(Arc::new(handler)),
+        }
+    }
+
+    /// Блокирует реестр.
+    fn lock_channels(&self) -> MutexGuard<'_, HashMap<ChannelKey, Arc<ChannelEntry>>> {
+        self.channels
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     /// Добавляет подписчика канала.
@@ -120,60 +214,151 @@ impl ChannelRegistry {
     where
         T: Clone + Serialize + Send + 'static,
     {
-        let _ = (key, source, sink);
+        let mut channels = self.lock_channels();
 
-        todo!("P7: реестр подписок каналов")
+        if let Some(entry) = channels.get(&key).cloned() {
+            let id = entry.add(sink);
+
+            return Ok(ChannelSubscription::new(Arc::downgrade(self), key, id));
+        }
+
+        let entry = Arc::new(ChannelEntry::new());
+        let id = entry.add(sink);
+        let listener = open_listener(&entry, source.as_ref());
+        *entry
+            .listener
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(listener);
+        channels.insert(key.clone(), entry);
+
+        Ok(ChannelSubscription::new(Arc::downgrade(self), key, id))
     }
 
     /// Закрывает канал целиком и возвращает `true`, если канал работал.
     pub fn unsubscribe(&self, key: &ChannelKey) -> bool {
-        let _ = key;
+        let closed = self.lock_channels().remove(key).is_some();
 
-        todo!("P7: закрытие канала по unsubscribe")
+        if closed {
+            self.notify_closed(key);
+        }
+
+        closed
     }
 
     /// Возвращает число подписчиков канала.
     pub fn refcount(&self, key: &ChannelKey) -> usize {
-        let _ = key;
+        let channels = self.lock_channels();
 
-        todo!("P7: refcount канала")
+        channels.get(key).map_or(0, |entry| {
+            entry
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .subscribers
+                .len()
+        })
     }
 
     /// Проверяет, работает ли канал.
     pub fn is_open(&self, key: &ChannelKey) -> bool {
-        let _ = key;
-
-        todo!("P7: состояние канала")
+        self.lock_channels().contains_key(key)
     }
 
     /// Возвращает число открытых каналов.
     pub fn open_count(&self) -> usize {
-        todo!("P7: число открытых каналов")
+        self.lock_channels().len()
     }
 
     /// Закрывает все каналы и освобождает listener ядра.
     pub fn close_all(&self) {
-        todo!("P7: закрытие всех каналов")
+        let keys: Vec<ChannelKey> = {
+            let mut channels = self.lock_channels();
+            let keys = channels.keys().cloned().collect();
+            channels.clear();
+
+            keys
+        };
+
+        for key in &keys {
+            self.notify_closed(key);
+        }
     }
 
     /// Убирает одного подписчика канала.
     fn release(&self, key: &ChannelKey, id: u64) {
-        let _ = (key, id);
+        let closed = {
+            let mut channels = self.lock_channels();
+            let Some(entry) = channels.get(key).cloned() else {
+                return;
+            };
 
-        todo!("P7: снятие подписчика канала")
+            let empty = entry.remove(id);
+
+            if empty {
+                channels.remove(key);
+            }
+
+            empty
+        };
+
+        if closed {
+            self.notify_closed(key);
+        }
     }
+
+    /// Сообщает обработчику о закрытии канала.
+    fn notify_closed(&self, key: &ChannelKey) {
+        if let Some(handler) = &self.on_close {
+            handler(key);
+        }
+    }
+}
+
+impl Default for ChannelRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for ChannelRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ChannelRegistry")
+            .field("open", &self.open_count())
+            .finish()
+    }
+}
+
+/// Открывает listener источника и пересылает ревизии подписчикам канала.
+fn open_listener<T>(entry: &Arc<ChannelEntry>, source: &dyn SnapshotSource<T>) -> SourceSubscription
+where
+    T: Clone + Serialize + Send + 'static,
+{
+    let entry = Arc::downgrade(entry);
+
+    let listener: SnapshotListener<T> = Arc::new(move |snapshot: Snapshot<T>| {
+        let Some(entry) = entry.upgrade() else {
+            return;
+        };
+
+        if let Ok(published) = ChannelSnapshot::from_snapshot(&snapshot) {
+            entry.publish(published);
+        }
+    });
+
+    source.listen(listener)
 }
 
 /// Подписка на канал. `Drop` уменьшает refcount.
 pub struct ChannelSubscription {
-    registry: Weak<ChannelRegistry>,
+    registry: std::sync::Weak<ChannelRegistry>,
     key: ChannelKey,
     id: u64,
 }
 
 impl ChannelSubscription {
     /// Создаёт handle подписки.
-    pub fn new(registry: Weak<ChannelRegistry>, key: ChannelKey, id: u64) -> Self {
+    pub fn new(registry: std::sync::Weak<ChannelRegistry>, key: ChannelKey, id: u64) -> Self {
         Self { registry, key, id }
     }
 
