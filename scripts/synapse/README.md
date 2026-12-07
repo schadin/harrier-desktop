@@ -11,25 +11,29 @@
 ./scripts/synapse/run-tests.sh
 ```
 
-Скрипт поднимает контейнер в Podman, готовит пользователя и запускает тесты.
+Скрипт готовит конфигурацию, поднимает контейнер в Podman, создаёт пользователя
+и запускает тесты.
 
 ## Вручную
 
 ```sh
 podman volume inspect harrier-synapse-data > /dev/null 2>&1 || podman volume create harrier-synapse-data
-podman run -d --name harrier-synapse -p 8008:8008 \
+podman run --rm -v harrier-synapse-data:/data \
   -e SYNAPSE_SERVER_NAME=localhost \
   -e SYNAPSE_REPORT_STATS=no \
+  docker.io/matrixdotorg/synapse:latest generate
+podman run -d --name harrier-synapse -p 8008:8008 \
   -v harrier-synapse-data:/data \
   docker.io/matrixdotorg/synapse:latest
-podman exec -i harrier-synapse sh -c 'cat >> /data/homeserver.yaml' < scripts/synapse/ratelimit.yaml
+(printf '\n'; cat scripts/synapse/ratelimit.yaml) | podman exec -i harrier-synapse sh -c 'cat >> /data/homeserver.yaml'
 podman restart harrier-synapse
 podman exec harrier-synapse register_new_matrix_user \
   -c /data/homeserver.yaml http://localhost:8008 \
   -u harrier -p harrier-test-password -a
 ```
 
-Тесты выключают ограничения частоты, чтобы быстро отправить сотню сообщений.
+Команда `generate` создаёт конфигурацию один раз. Тесты выключают ограничения
+частоты, чтобы быстро отправить сотню сообщений.
 
 ## Прогон тестов
 

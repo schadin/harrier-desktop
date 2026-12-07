@@ -4,6 +4,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 url="http://localhost:8008"
+image="docker.io/matrixdotorg/synapse:latest"
 container="harrier-synapse"
 volume="harrier-synapse-data"
 user="harrier"
@@ -28,16 +29,23 @@ wait_for_synapse() {
 cd "$root"
 podman rm -f "$container" > /dev/null 2>&1 || true
 podman volume inspect "$volume" > /dev/null 2>&1 || podman volume create "$volume" > /dev/null
+
+if ! podman run --rm -v "$volume:/data" --entrypoint sh "$image" \
+  -c 'test -f /data/homeserver.yaml'; then
+  podman run --rm -v "$volume:/data" \
+    -e SYNAPSE_SERVER_NAME=localhost \
+    -e SYNAPSE_REPORT_STATS=no \
+    "$image" generate
+fi
+
 podman run -d --name "$container" -p 8008:8008 \
-  -e SYNAPSE_SERVER_NAME=localhost \
-  -e SYNAPSE_REPORT_STATS=no \
   -v "$volume:/data" \
-  docker.io/matrixdotorg/synapse:latest > /dev/null
+  "$image" > /dev/null
 wait_for_synapse
 
 if ! podman exec "$container" grep -q 'per_second: 1000' /data/homeserver.yaml; then
-  podman exec -i "$container" sh -c 'cat >> /data/homeserver.yaml' \
-    < scripts/synapse/ratelimit.yaml
+  { printf '\n'; cat scripts/synapse/ratelimit.yaml; } |
+    podman exec -i "$container" sh -c 'cat >> /data/homeserver.yaml' 
   podman restart "$container" > /dev/null
   wait_for_synapse
 fi

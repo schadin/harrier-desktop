@@ -19,9 +19,11 @@ jobs:
       - name: Start Synapse
         run: |
           sudo podman volume inspect harrier-synapse-data > /dev/null 2>&1 || sudo podman volume create harrier-synapse-data
-          sudo podman run -d --name harrier-synapse -p 8008:8008 \
+          sudo podman run --rm -v harrier-synapse-data:/data \
             -e SYNAPSE_SERVER_NAME=localhost \
             -e SYNAPSE_REPORT_STATS=no \
+            docker.io/matrixdotorg/synapse:latest generate
+          sudo podman run -d --name harrier-synapse -p 8008:8008 \
             -v harrier-synapse-data:/data \
             docker.io/matrixdotorg/synapse:latest
       - name: Wait for Synapse
@@ -35,7 +37,7 @@ jobs:
           exit 1
       - name: Relax Synapse rate limits
         run: |
-          sudo podman exec -i harrier-synapse sh -c 'cat >> /data/homeserver.yaml' < scripts/synapse/ratelimit.yaml
+          (printf '\n'; cat scripts/synapse/ratelimit.yaml) | sudo podman exec -i harrier-synapse sh -c 'cat >> /data/homeserver.yaml'
           sudo podman restart harrier-synapse
           for attempt in $(seq 1 60); do
             if curl -fsS http://localhost:8008/_matrix/client/versions > /dev/null; then
