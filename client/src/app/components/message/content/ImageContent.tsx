@@ -82,6 +82,7 @@ export const ImageContent = as<'div', ImageContentProps>(
     const [error, setError] = useState(false);
     const [viewer, setViewer] = useState(false);
     const [blurred, setBlurred] = useState(markedAsSpoiler ?? false);
+    const [fullSize, setFullSize] = useState(false);
 
     const [srcState, loadSrc] = useAsyncCallback(
       useCallback(
@@ -91,11 +92,11 @@ export const ImageContent = as<'div', ImageContentProps>(
             toMediaRef(url, {
               encInfo,
               mimeType: mimeType ?? FALLBACK_MIMETYPE,
-              width: info?.w,
-              height: info?.h,
+              width: fullSize ? undefined : info?.w,
+              height: fullSize ? undefined : info?.h,
             })
           ),
-        [core, url, encInfo, mimeType, info?.w, info?.h]
+        [core, url, encInfo, mimeType, info?.w, info?.h, fullSize]
       )
     );
 
@@ -104,6 +105,11 @@ export const ImageContent = as<'div', ImageContentProps>(
     };
     const handleError = () => {
       setLoad(false);
+      if (!fullSize && (info?.w !== undefined || info?.h !== undefined)) {
+        // Сервер может не уметь миниатюры для этого формата. Пробуем полный файл.
+        setFullSize(true);
+        return;
+      }
       setError(true);
     };
 
@@ -115,6 +121,10 @@ export const ImageContent = as<'div', ImageContentProps>(
     useEffect(() => {
       if (autoPlay) loadSrc();
     }, [autoPlay, loadSrc]);
+
+    useEffect(() => {
+      if (fullSize) loadSrc();
+    }, [fullSize, loadSrc]);
 
     return (
       <Box className={classNames(css.RelativeBase, className)} {...props} ref={ref}>
