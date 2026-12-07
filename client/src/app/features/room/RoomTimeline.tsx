@@ -694,8 +694,12 @@ export function RoomTimeline({ roomId, eventId, roomInputRef, editor }: RoomTime
       navigateRoom(roomId, undefined, { replace: true });
     }
     clearCoreTimelineFocus(core, roomId);
-    scrollToBottomRef.current.count += 1;
-    scrollToBottomRef.current.smooth = false;
+    // Прокрутка не зависит от перерисовки: clearFocus может быть no-op,
+    // например в Rust-движке.
+    requestAnimationFrame(() => {
+      const scrollEl = scrollRef.current;
+      if (scrollEl) scrollToBottom(scrollEl, 'auto');
+    });
   };
 
   const handleJumpToUnread = () => {
