@@ -1,5 +1,5 @@
 import type { HarrierCore } from '@harrier/core';
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Box, config, Line, Text } from 'folds';
 import { ContainerColor } from '../../styles/ContainerColor.css';
 
@@ -13,8 +13,13 @@ export function SyncStatus({ core }: SyncStatusProps) {
     core.auth.sync.getSnapshot
   );
   const { phase } = value;
+  const [hasPrepared, setHasPrepared] = useState(phase === 'prepared');
 
-  if (phase === 'syncing') {
+  useEffect(() => {
+    if (phase === 'prepared') setHasPrepared(true);
+  }, [phase]);
+
+  if (phase === 'syncing' && !hasPrepared) {
     return (
       <Box direction="Column" shrink="No">
         <Box
