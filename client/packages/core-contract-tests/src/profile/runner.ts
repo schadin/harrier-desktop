@@ -87,14 +87,31 @@ export function normalizeJson(value: unknown): unknown {
     return value.map((item) => normalizeJson(item));
   }
   if (isPlainObject(value)) {
+    const isTimelineItem = typeof value.kind === 'string' && 'eventId' in value;
     const result: Record<string, unknown> = {};
     Object.keys(value)
       .sort()
       .forEach((key) => {
+        if (isTimelineItem && (key === 'readBy' || key === 'relation')) return;
         const item = value[key];
         if (item === undefined) return;
         result[key] = normalizeJson(item);
       });
+    if (isTimelineItem) {
+      if (result.kind === 'encrypted') {
+        delete result.content;
+        delete result.failure;
+        delete result.failureCode;
+      }
+      if (Array.isArray(result.reactions)) {
+        result.reactions = result.reactions.map((reaction) => {
+          if (!isPlainObject(reaction)) return reaction;
+          const copy = { ...reaction };
+          delete copy.events;
+          return copy;
+        });
+      }
+    }
     return result;
   }
   if (typeof value === 'number') {

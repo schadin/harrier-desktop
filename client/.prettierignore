@@ -5,3 +5,4 @@ package-lock.json
 LICENSE
 README.md
 packages/core/src/generated
+packages/core-tauri/src/generated

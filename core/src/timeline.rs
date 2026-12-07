@@ -555,7 +555,7 @@ async fn project(
             continue;
         }
 
-        let (content, applied_edit) = applied_content(event, base_content);
+        let (content, applied_edit, edit_event_id) = applied_content(event, base_content);
         let relation = relation_of(&content);
         let reply_to = relation
             .as_ref()
@@ -578,7 +578,7 @@ async fn project(
             status: send_status(event),
             local_id: event.transaction_id().map(|id| id.to_string()),
             edited: applied_edit,
-            edit_event_id: None,
+            edit_event_id,
             redaction_event_id,
             redaction_reason: redaction_reason
                 .or_else(|| event.redaction_reason().map(str::to_owned)),
@@ -1036,6 +1036,8 @@ fn preview_of(event: &ParsedEvent) -> String {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        EventKind::Redacted => "Message deleted".to_owned(),
+        EventKind::Encrypted => "Unable to decrypt message".to_owned(),
         _ => event.event_type.clone(),
     }
 }
@@ -1076,25 +1078,31 @@ fn edit_target(content: &Value) -> Option<&str> {
 }
 
 /// Возвращает содержимое с учётом применённой SDK правки.
-fn applied_content(event: &EventTimelineItem, base: Value) -> (Value, bool) {
+fn applied_content(event: &EventTimelineItem, base: Value) -> (Value, bool, Option<String>) {
     let edited = event
         .content()
         .as_message()
         .is_some_and(|message| message.is_edited());
 
     if !edited {
-        return (base, false);
+        return (base, false, None);
     }
 
-    let applied = event
+    let edit = event
         .latest_edit_json()
-        .and_then(|raw| raw.deserialize_as::<Value>().ok())
+        .and_then(|raw| raw.deserialize_as::<Value>().ok());
+    let edit_event_id = edit
+        .as_ref()
+        .and_then(|value| value.get("event_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let applied = edit
         .and_then(|value| value.get("content").cloned())
         .map(|content| edit_content(&content));
 
     match applied {
-        Some(content) => (content, true),
-        None => (base, true),
+        Some(content) => (content, true, edit_event_id),
+        None => (base, true, edit_event_id),
     }
 }
 

@@ -2,3 +2,4 @@ experiment
 node_modules
 *.css
 packages/core/src/generated
+packages/core-tauri/src/generated

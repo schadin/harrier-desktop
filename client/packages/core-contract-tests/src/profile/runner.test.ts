@@ -187,6 +187,26 @@ describe('runProfileDocument', () => {
     expect(normalizeJson({ number: 1.0 })).toEqual({ number: 1 });
   });
 
+  it('нормализует служебные поля элемента таймлайна', () => {
+    const normalized = normalizeJson({
+      kind: 'encrypted',
+      eventId: '$7',
+      readBy: ['@a:example.org'],
+      relation: { relType: 'm.in_reply_to' },
+      content: { ciphertext: 'x' },
+      failure: 'missing-keys',
+      failureCode: 'MEGOLM_UNKNOWN_INBOUND_SESSION_ID',
+      reactions: [{ key: '👍', count: 1, events: [{ eventId: '$r' }] }],
+    }) as Record<string, unknown>;
+
+    expect(normalized.readBy).toBeUndefined();
+    expect(normalized.relation).toBeUndefined();
+    expect(normalized.content).toBeUndefined();
+    expect(normalized.failure).toBeUndefined();
+    expect(normalized.failureCode).toBeUndefined();
+    expect(normalized.reactions).toEqual([{ key: '👍', count: 1 }]);
+  });
+
   it('падает с понятным diff при расхождении результата', async () => {
     const { harness } = createFakeHarness({
       login: () => ({

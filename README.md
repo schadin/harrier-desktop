@@ -25,13 +25,15 @@ Harrier — форк десктопного клиента Cinny для прот
 - **Интеграция DsTaskBot** — команды бота задач (`!list`, `!close N`, `!file N`, `!help` и др.) с автодополнением и slash-шорткатами `/dstask`, карточки задач, отчётов и справки со списком команд в таймлайне, сворачивание служебных сообщений (в личке — только в переписке с ботом).
 - **Веб-legacy** — автономная веб-версия на GitHub Pages в репозитории [schadin/harrier](https://github.com/schadin/harrier).
 
-## Контракт ядра `@harrier/core`
+## Контракт ядра и Rust-ядро
 
-В клиенте вводится `@harrier/core` — контракт, отделяющий React от `matrix-js-sdk`.
-UI использует типизированные view-модели, команды и immutable snapshots вместо SDK-объектов.
-JS-адаптер `@harrier/core-matrix-js` инкапсулирует SDK, а `@harrier/core-contract-tests` проверяет контракт на sync-фикстурах.
-Прямые импорты SDK должны быть локализованы в адаптере; оставшиеся legacy-мосты — временный этап миграции.
-Контракт создаёт основу для будущей Rust-реализации без изменения потребителей; Rust-движок в этот этап не входит.
+`@harrier/core` отделяет React от `matrix-js-sdk`. UI работает с view-моделями, командами и immutable snapshots вместо SDK-объектов.
+JS-адаптер `@harrier/core-matrix-js` инкапсулирует SDK. `@harrier/core-contract-tests` проверяет движки на общих JSON-профилях.
+
+Rust-ядро `harrier-core` на `matrix-rust-sdk` лежит в [`core/`](core/). Оно не зависит от Tauri и React.
+Tauri-слой в [`src-tauri/src/core/`](src-tauri/src/core/) отдаёт DTO через commands и Channels.
+Движок выбирает `VITE_HARRIER_CORE_ENGINE` (`js` или `rust`). Rust-сборка read-only: крипто, звонки и threads вне профиля.
+
 Правила и запуск тестов — [`client/packages/README.md`](client/packages/README.md).
 
 ## Структура монорепозитория
@@ -39,6 +41,7 @@ JS-адаптер `@harrier/core-matrix-js` инкапсулирует SDK, а `
 ```text
 harrier-desktop/
 ├── client/       # React/TypeScript-клиент и его история
+├── core/         # Rust-ядро harrier-core
 ├── src-tauri/    # Десктоп-обёртка на Tauri/Rust
 └── scripts/      # Сборочные и релизные скрипты
 ```
@@ -55,6 +58,12 @@ cd ..
 npm ci
 npm run tauri dev      # запуск в режиме разработки
 npm run tauri build    # продакшен-сборка
+```
+
+Тесты Rust-ядра против локального Synapse:
+
+```sh
+./scripts/synapse/run-tests.sh
 ```
 
 В существующих клонах с подмодулем перед переходом на новую ревизию выполните:

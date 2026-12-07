@@ -5,6 +5,53 @@ on:
   workflow_dispatch:
 
 jobs:
+  synapse-integration:
+    runs-on: ubuntu-22.04
+    services:
+      synapse:
+        image: matrixdotorg/synapse:latest
+        env:
+          SYNAPSE_SERVER_NAME: localhost
+          SYNAPSE_REPORT_STATS: 'no'
+        ports:
+          - 8008:8008
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Wait for Synapse
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8008/_matrix/client/versions > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Relax Synapse rate limits
+        run: |
+          docker exec -i ${{ job.services.synapse.id }} sh -c 'cat >> /data/homeserver.yaml' < scripts/synapse/ratelimit.yaml
+          docker restart ${{ job.services.synapse.id }}
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8008/_matrix/client/versions > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Register test user
+        run: |
+          docker exec ${{ job.services.synapse.id }} register_new_matrix_user \
+            -c /data/homeserver.yaml http://localhost:8008 \
+            -u harrier -p harrier-test-password -a
+      - name: Run Synapse integration tests
+        env:
+          HARRIER_SYNAPSE_URL: http://localhost:8008
+          HARRIER_SYNAPSE_USER: harrier
+          HARRIER_SYNAPSE_PASSWORD: harrier-test-password
+        run: cargo test -j 2 -p harrier-core --test synapse -- --nocapture
+
   publish-tauri:
     strategy:
       fail-fast: false
@@ -46,16 +93,23 @@ jobs:
       - name: Test client
         run: cd client && npm test
       - name: Build client for Rust tests
+        env:
+          VITE_HARRIER_CORE_ENGINE: js
         run: cd client && npm run build
       - name: Check generated core types
         run: npm run check:core-types
       - name: Test Cargo workspace
         run: cargo test --workspace
+      - name: Test Rust read-only contract runner
+        run: cargo test -p harrier-core --test contract
+      - name: Test JS read-only contract runner
+        run: cd client && npx vitest run packages/core-contract-tests/src/profile
       - name: Build desktop app with Tauri
         uses: tauri-apps/tauri-action@73fb865345c54760d875b94642314f8c0c894afa # v0.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=4096'
+          VITE_HARRIER_CORE_ENGINE: js
         with:
           args: ${{ matrix.args }}
       - name: Upload macOS artifacts
@@ -78,17 +132,17 @@ jobs:
             target/release/bundle/appimage/Harrier_*.AppImage
           if-no-files-found: warn
 
-    - name: Create Windows zip archive
-      if: matrix.platform == 'windows-latest'
-      run: Compress-Archive -Path "target\release\bundle\msi\Harrier_*_x64_*.msi", "target\release\bundle\nsis\Harrier_*_x64-setup.exe" -DestinationPath "target\release\bundle\Harrier_windows-x86_64.zip" -Force
-      shell: pwsh
-    - name: Upload Windows artifacts
-      if: matrix.platform == 'windows-latest'
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        name: release-artifacts-windows
-        path: |
-          target/release/bundle/msi/Harrier_*_x64_*.msi
-          target/release/bundle/nsis/Harrier_*_x64-setup.exe
-          target/release/bundle/Harrier_windows-x86_64.zip
-        if-no-files-found: warn
+      - name: Create Windows zip archive
+        if: matrix.platform == 'windows-latest'
+        run: Compress-Archive -Path "target\release\bundle\msi\Harrier_*_x64_*.msi", "target\release\bundle\nsis\Harrier_*_x64-setup.exe" -DestinationPath "target\release\bundle\Harrier_windows-x86_64.zip" -Force
+        shell: pwsh
+      - name: Upload Windows artifacts
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-artifacts-windows
+          path: |
+            target/release/bundle/msi/Harrier_*_x64_*.msi
+            target/release/bundle/nsis/Harrier_*_x64-setup.exe
+            target/release/bundle/Harrier_windows-x86_64.zip
+          if-no-files-found: warn

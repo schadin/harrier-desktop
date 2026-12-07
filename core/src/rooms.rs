@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::ruma::events::room::guest_access::GuestAccess;
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::events::{
     False, GlobalAccountDataEvent, GlobalAccountDataEventContent, GlobalAccountDataEventType,
     StaticEventContent,
@@ -250,14 +252,6 @@ pub(crate) async fn publish_snapshot(
         summaries.push(build_summary(&room, views).await);
     }
 
-    summaries.sort_by(|left, right| {
-        right
-            .last_active_timestamp
-            .cmp(&left.last_active_timestamp)
-            .then_with(|| left.name.cmp(&right.name))
-            .then_with(|| left.room_id.cmp(&right.room_id))
-    });
-
     rooms.publish(summaries);
 
     for room_id in views.room_ids() {
@@ -308,16 +302,23 @@ pub(crate) async fn build_view(room: &Room, views: &RoomViews) -> RoomView {
         encrypted: room.encryption_state().is_encrypted(),
         guest_can_join: Some(matches!(room.guest_access(), GuestAccess::CanJoin)),
         member_count: Some(room.joined_members_count()),
-        history_visibility: serde_json::to_value(room.history_visibility_or_default())
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned)),
-        join_rule: room.join_rule().map(|rule| rule.as_str().to_owned()),
+        history_visibility: room.history_visibility().map(|visibility| {
+            serde_json::to_value(visibility)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        }),
+        join_rule: Some(
+            room.join_rule()
+                .map(|rule| rule.as_str().to_owned())
+                .unwrap_or_else(|| "invite".to_owned()),
+        ),
         join_rule_content: None,
         room_version: room
             .create_content()
             .map(|content| content.room_version.as_str().to_owned()),
         canonical_alias: room.canonical_alias().map(|alias| alias.to_string()),
-        dm_user_id: None,
+        dm_user_id: Some(dm_user_id(room).await),
         avatar_mxc: room.avatar_url().map(|url| url.to_string()),
         dm_avatar_mxc: None,
         via_servers: via_servers(room).await,
@@ -336,11 +337,36 @@ async fn display_name(room: &Room) -> String {
     }
 }
 
+/// Минимальная метка времени контракта для комнаты без активности.
+const MIN_ACTIVITY_TIMESTAMP: i64 = -9_007_199_254_740_991;
+
 /// Возвращает метку времени последней активности.
+///
+/// События состояния не считаются активностью: они меняют описание комнаты,
+/// но не ленту.
 fn last_active_timestamp(room: &Room) -> i64 {
+    if room.state() != RoomState::Joined {
+        return MIN_ACTIVITY_TIMESTAMP;
+    }
+
+    match room.latest_event() {
+        LatestEventValue::RemoteInvite { .. } => return MIN_ACTIVITY_TIMESTAMP,
+        LatestEventValue::Remote(event) => {
+            let is_state = event
+                .raw()
+                .deserialize()
+                .map(|event| matches!(event, AnySyncTimelineEvent::State(_)))
+                .unwrap_or(false);
+            if is_state {
+                return MIN_ACTIVITY_TIMESTAMP;
+            }
+        }
+        _ => {}
+    }
+
     room.latest_event_timestamp()
         .map(|timestamp| i64::try_from(u64::from(timestamp.0)).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+        .unwrap_or(MIN_ACTIVITY_TIMESTAMP)
 }
 
 /// Переводит состояние комнаты в членство контракта.
@@ -426,15 +452,44 @@ fn parse_notification_modes(global: &serde_json::Value) -> HashMap<String, Notif
     modes
 }
 
+/// Возвращает собеседника личного диалога.
+///
+/// Берёт первого участника по идентификатору. Для диалога один-к-одному он
+/// единственный. Без других участников возвращает собственный идентификатор.
+async fn dm_user_id(room: &Room) -> String {
+    let own = room.own_user_id().to_owned();
+    let Ok(members) = room.members_no_sync(RoomMemberships::JOIN).await else {
+        return own.to_string();
+    };
+
+    members
+        .into_iter()
+        .map(|member| member.user_id().to_owned())
+        .filter(|user| user != &own)
+        .min_by(|left, right| left.as_str().cmp(right.as_str()))
+        .unwrap_or(own)
+        .to_string()
+}
+
 /// Собирает серверы для входа в комнату.
 async fn via_servers(room: &Room) -> Vec<String> {
     let mut servers: Vec<String> = Vec::new();
 
-    if let Some(creator) = room
-        .creators()
-        .and_then(|creators| creators.into_iter().next())
-    {
-        servers.push(creator.server_name().to_string());
+    // Версии до 12 не хранят отдельный список создателей. Там сервер создателя
+    // берётся из power levels, поэтому здесь его не добавляем.
+    let creators_supported = room.create_content().is_some_and(|content| {
+        !matches!(
+            content.room_version.as_str(),
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11"
+        )
+    });
+    if creators_supported {
+        if let Some(creator) = room
+            .creators()
+            .and_then(|creators| creators.into_iter().next())
+        {
+            servers.push(creator.server_name().to_string());
+        }
     }
 
     let mut population: BTreeMap<String, usize> = BTreeMap::new();
@@ -442,6 +497,10 @@ async fn via_servers(room: &Room) -> Vec<String> {
     match room.members_no_sync(RoomMemberships::JOIN).await {
         Ok(members) => {
             for member in members {
+                // Свой сервер не нужен как подсказка для входа: пользователь уже в комнате.
+                if member.user_id() == room.own_user_id() {
+                    continue;
+                }
                 *population
                     .entry(member.user_id().server_name().to_string())
                     .or_default() += 1;
