@@ -3,13 +3,14 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-compose=(docker compose -f "$root/scripts/synapse/docker-compose.yml")
 url="http://localhost:8008"
+container="harrier-synapse"
+volume="harrier-synapse-data"
 user="harrier"
 password="harrier-test-password"
 
 cleanup() {
-  "${compose[@]}" down
+  podman rm -f "$container" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -25,17 +26,23 @@ wait_for_synapse() {
 }
 
 cd "$root"
-"${compose[@]}" up -d
+podman rm -f "$container" > /dev/null 2>&1 || true
+podman volume inspect "$volume" > /dev/null 2>&1 || podman volume create "$volume" > /dev/null
+podman run -d --name "$container" -p 8008:8008 \
+  -e SYNAPSE_SERVER_NAME=localhost \
+  -e SYNAPSE_REPORT_STATS=no \
+  -v "$volume:/data" \
+  docker.io/matrixdotorg/synapse:latest > /dev/null
 wait_for_synapse
 
-if ! "${compose[@]}" exec -T synapse grep -q 'per_second: 1000' /data/homeserver.yaml; then
-  "${compose[@]}" exec -T synapse sh -c 'cat >> /data/homeserver.yaml' \
+if ! podman exec "$container" grep -q 'per_second: 1000' /data/homeserver.yaml; then
+  podman exec -i "$container" sh -c 'cat >> /data/homeserver.yaml' \
     < scripts/synapse/ratelimit.yaml
-  "${compose[@]}" restart synapse
+  podman restart "$container" > /dev/null
   wait_for_synapse
 fi
 
-"${compose[@]}" exec -T synapse register_new_matrix_user \
+podman exec "$container" register_new_matrix_user \
   -c /data/homeserver.yaml "$url" -u "$user" -p "$password" -a || true
 
 HARRIER_SYNAPSE_URL="$url" \

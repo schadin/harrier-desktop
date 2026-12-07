@@ -5,12 +5,26 @@
 
 ## Запуск
 
+Автоматически:
+
 ```sh
-cd scripts/synapse
-docker compose up -d
-docker compose exec synapse sh -c 'cat /ratelimit.yaml >> /data/homeserver.yaml'
-docker compose restart synapse
-docker compose exec synapse register_new_matrix_user \
+./scripts/synapse/run-tests.sh
+```
+
+Скрипт поднимает контейнер в Podman, готовит пользователя и запускает тесты.
+
+## Вручную
+
+```sh
+podman volume inspect harrier-synapse-data > /dev/null 2>&1 || podman volume create harrier-synapse-data
+podman run -d --name harrier-synapse -p 8008:8008 \
+  -e SYNAPSE_SERVER_NAME=localhost \
+  -e SYNAPSE_REPORT_STATS=no \
+  -v harrier-synapse-data:/data \
+  docker.io/matrixdotorg/synapse:latest
+podman exec -i harrier-synapse sh -c 'cat >> /data/homeserver.yaml' < scripts/synapse/ratelimit.yaml
+podman restart harrier-synapse
+podman exec harrier-synapse register_new_matrix_user \
   -c /data/homeserver.yaml http://localhost:8008 \
   -u harrier -p harrier-test-password -a
 ```
@@ -18,14 +32,6 @@ docker compose exec synapse register_new_matrix_user \
 Тесты выключают ограничения частоты, чтобы быстро отправить сотню сообщений.
 
 ## Прогон тестов
-
-Автоматически, с запуском и остановкой сервера:
-
-```sh
-./scripts/synapse/run-tests.sh
-```
-
-Вручную, если Synapse уже работает:
 
 ```sh
 HARRIER_SYNAPSE_URL=http://localhost:8008 \
@@ -37,7 +43,6 @@ cargo test -p harrier-core --test synapse -- --nocapture
 ## Остановка
 
 ```sh
-docker compose down
+podman rm -f harrier-synapse
+podman volume rm harrier-synapse-data
 ```
-
-Данные Synapse лежат в томе `synapse-data`. Удалить их: `docker compose down -v`.

@@ -7,19 +7,23 @@ on:
 jobs:
   synapse-integration:
     runs-on: ubuntu-22.04
-    services:
-      synapse:
-        image: matrixdotorg/synapse:latest
-        env:
-          SYNAPSE_SERVER_NAME: localhost
-          SYNAPSE_REPORT_STATS: 'no'
-        ports:
-          - 8008:8008
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+      - name: Install podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+      - name: Start Synapse
+        run: |
+          sudo podman volume inspect harrier-synapse-data > /dev/null 2>&1 || sudo podman volume create harrier-synapse-data
+          sudo podman run -d --name harrier-synapse -p 8008:8008 \
+            -e SYNAPSE_SERVER_NAME=localhost \
+            -e SYNAPSE_REPORT_STATS=no \
+            -v harrier-synapse-data:/data \
+            docker.io/matrixdotorg/synapse:latest
       - name: Wait for Synapse
         run: |
           for attempt in $(seq 1 60); do
@@ -31,8 +35,8 @@ jobs:
           exit 1
       - name: Relax Synapse rate limits
         run: |
-          docker exec -i ${{ job.services.synapse.id }} sh -c 'cat >> /data/homeserver.yaml' < scripts/synapse/ratelimit.yaml
-          docker restart ${{ job.services.synapse.id }}
+          sudo podman exec -i harrier-synapse sh -c 'cat >> /data/homeserver.yaml' < scripts/synapse/ratelimit.yaml
+          sudo podman restart harrier-synapse
           for attempt in $(seq 1 60); do
             if curl -fsS http://localhost:8008/_matrix/client/versions > /dev/null; then
               exit 0
@@ -42,7 +46,7 @@ jobs:
           exit 1
       - name: Register test user
         run: |
-          docker exec ${{ job.services.synapse.id }} register_new_matrix_user \
+          sudo podman exec harrier-synapse register_new_matrix_user \
             -c /data/homeserver.yaml http://localhost:8008 \
             -u harrier -p harrier-test-password -a
       - name: Run Synapse integration tests
